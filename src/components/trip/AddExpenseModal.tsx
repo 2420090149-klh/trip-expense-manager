@@ -20,6 +20,7 @@ interface AddExpenseModalProps {
   onClose: () => void;
   trip: Trip;
   members: TripMember[];
+  availableWalletBalancePaise?: number;
   prefill?: {
     title?: string;
     amount?: string;
@@ -45,6 +46,7 @@ export function AddExpenseModal({
   onClose,
   trip,
   members,
+  availableWalletBalancePaise,
   prefill,
 }: AddExpenseModalProps) {
   const { addExpense } = useTripMate();
@@ -134,11 +136,17 @@ export function AddExpenseModal({
     return validateMultiplePayers(totalPaise, list);
   }, [paymentSource, members, payerInputs, totalPaise]);
 
+  const exceedsWalletBalance =
+    paymentSource === "shared_wallet" &&
+    typeof availableWalletBalancePaise === "number" &&
+    totalPaise > availableWalletBalancePaise;
+
   const canSubmit =
     title.trim().length > 0 &&
     totalPaise > 0 &&
     splitResult.valid &&
     payerValidation.valid &&
+    !exceedsWalletBalance &&
     !submitting;
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -276,9 +284,9 @@ export function AddExpenseModal({
           <div className="grid grid-cols-3 gap-2">
             {(
               [
-                { id: "shared_wallet", label: "Shared Wallet", Icon: Wallet },
-                { id: "personal", label: "Personal Paid", Icon: User },
-                { id: "multiple_payers", label: "Multi-Payer", Icon: Users },
+                { id: "shared_wallet", label: "Common Wallet", Icon: Wallet },
+                { id: "personal", label: "Personal Payment", Icon: User },
+                { id: "multiple_payers", label: "Multiple Payers", Icon: Users },
               ] as const
             ).map(({ id, label, Icon }) => {
               const active = paymentSource === id;
@@ -303,13 +311,32 @@ export function AddExpenseModal({
               );
             })}
           </div>
+          {paymentSource === "shared_wallet" && typeof availableWalletBalancePaise === "number" && (
+            <div
+              className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold"
+              style={{
+                background: exceedsWalletBalance ? "var(--coral-soft)" : "var(--accent-soft)",
+                color: exceedsWalletBalance ? "var(--coral)" : "var(--accent-text)",
+                border: "1px solid var(--border)",
+              }}
+            >
+              <span>Available Common Wallet: {formatMoney(availableWalletBalancePaise, trip.currency)}</span>
+              {totalPaise > 0 && (
+                <span>
+                  {exceedsWalletBalance
+                    ? `Exceeds balance by ${formatMoney(totalPaise - availableWalletBalancePaise, trip.currency)}`
+                    : `Remaining: ${formatMoney(availableWalletBalancePaise - totalPaise, trip.currency)}`}
+                </span>
+              )}
+            </div>
+          )}
           <p className="mt-1.5 text-[11px]" style={{ color: "var(--text-muted)" }}>
             {paymentSource === "shared_wallet" &&
-              "Deducted from pooled wallet balance. Does NOT generate personal reimbursement debt."}
+              "Deducted from the group's Common Wallet pool. Does NOT give personal credit or create debt for the recorder."}
             {paymentSource === "personal" &&
-              "Wallet remains untouched. Payer receives personal credit and splits update member balances."}
+              "Common Wallet remains unchanged. Payer receives personal credit and splits update personal settlement balances."}
             {paymentSource === "multiple_payers" &&
-              "Multiple members contribute personally toward one bill. Each payer is credited separately."}
+              "Common Wallet remains unchanged. Each payer is credited independently for the exact amount they paid."}
           </p>
         </div>
 

@@ -109,8 +109,58 @@ export function AnalyticsReportsTab({
     pushToast("Shareable trip summary copied to clipboard", "success");
   };
 
+  const personalSpendPaise = useMemo(
+    () =>
+      expenses
+        .filter((e) => e.paymentSource !== "shared_wallet")
+        .reduce((sum, e) => sum + e.amountPaise, 0),
+    [expenses]
+  );
+
   return (
     <div className="space-y-6">
+      {/* Two Independent Ledgers Summary */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <div className="glass-panel rounded-2xl p-4">
+          <div className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
+            Common Wallet Balance
+          </div>
+          <div className="mt-1 font-display text-xl font-bold tabular-nums" style={{ color: "var(--accent)" }}>
+            {formatMoney(wallet.availableBalancePaise, trip.currency)}
+          </div>
+          <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>Group pooled funds</div>
+        </div>
+        <div className="glass-panel rounded-2xl p-4">
+          <div className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
+            Common Wallet Spent
+          </div>
+          <div className="mt-1 font-display text-xl font-bold tabular-nums" style={{ color: "var(--text)" }}>
+            {formatMoney(wallet.sharedWalletExpensesPaise, trip.currency)}
+          </div>
+          <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>No personal debt created</div>
+        </div>
+        <div className="glass-panel rounded-2xl p-4">
+          <div className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
+            Personal Spending
+          </div>
+          <div className="mt-1 font-display text-xl font-bold tabular-nums" style={{ color: "var(--sky)" }}>
+            {formatMoney(personalSpendPaise, trip.currency)}
+          </div>
+          <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>Personal &amp; multi-payer</div>
+        </div>
+        <div className="glass-panel rounded-2xl p-4">
+          <div className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
+            Confirmed Contributions
+          </div>
+          <div className="mt-1 font-display text-xl font-bold tabular-nums" style={{ color: "var(--text)" }}>
+            {formatMoney(wallet.confirmedContributionsPaise, trip.currency)}
+          </div>
+          <div className="text-[11px]" style={{ color: "var(--amber)" }}>
+            +{formatMoney(wallet.pendingContributionsPaise, trip.currency)} pending
+          </div>
+        </div>
+      </div>
+
       {/* Export Actions Bar */}
       <div className="glass-panel rounded-3xl p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div>

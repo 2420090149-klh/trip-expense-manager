@@ -933,8 +933,16 @@ export default function TripWorkspacePage() {
                         <div className="h-2 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
                           <div className="h-full rounded-full bg-emerald-500" style={{ width: `${pct}%` }} />
                         </div>
-                        <div className="flex items-center justify-between text-[11px]" style={{ color: "var(--text-muted)" }}>
+                        <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]" style={{ color: "var(--text-muted)" }}>
                           <span>Confirmed: {formatMoney(b.confirmedContributionPaise, trip.currency)}</span>
+                          <span>Target: {formatMoney(target, trip.currency)}</span>
+                        </div>
+                        <div className="flex items-center justify-between text-[11px]" style={{ color: "var(--text-muted)" }}>
+                          <span>
+                            {b.confirmedContributionPaise >= target
+                              ? "Target met ✓"
+                              : `Remaining: ${formatMoney(target - b.confirmedContributionPaise, trip.currency)}`}
+                          </span>
                           {b.pendingContributionPaise > 0 && (
                             <span className="text-amber-600 dark:text-amber-400 font-semibold">
                               +{formatMoney(b.pendingContributionPaise, trip.currency)} pending
@@ -1686,6 +1694,7 @@ export default function TripWorkspacePage() {
         }}
         trip={trip}
         members={tMembers}
+        availableWalletBalancePaise={wallet.availableBalancePaise}
         prefill={expensePrefill}
       />
 

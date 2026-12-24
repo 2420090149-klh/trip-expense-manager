@@ -244,3 +244,159 @@ describe("Shared Wallet & Personal Accounting Ledger", () => {
     expect(scopeTripData(mixed, "t2").map((x) => x.id)).toEqual(["b"]);
   });
 });
+
+describe("Reference Common Wallet Accounting Scenarios (₹50,000 Pool)", () => {
+  const fiveMembers: TripMember[] = [
+    { id: "A", tripId: "goa", name: "Member A", initials: "MA", avatarColor: "#059669", role: "admin", isWalletManager: true, targetContributionPaise: 1000000, joinedAt: "2026-01-01" },
+    { id: "B", tripId: "goa", name: "Member B", initials: "MB", avatarColor: "#0284c7", role: "member", targetContributionPaise: 1000000, joinedAt: "2026-01-01" },
+    { id: "C", tripId: "goa", name: "Member C", initials: "MC", avatarColor: "#d97706", role: "member", targetContributionPaise: 1000000, joinedAt: "2026-01-01" },
+    { id: "D", tripId: "goa", name: "Member D", initials: "MD", avatarColor: "#e55844", role: "member", targetContributionPaise: 1000000, joinedAt: "2026-01-01" },
+    { id: "E", tripId: "goa", name: "Member E", initials: "ME", avatarColor: "#0d9488", role: "member", targetContributionPaise: 1000000, joinedAt: "2026-01-01" },
+  ];
+
+  const fiveContributions: Contribution[] = fiveMembers.map((m, idx) => ({
+    id: `c_${idx}`,
+    tripId: "goa",
+    memberId: m.id,
+    amountPaise: 1000000, // ₹10,000 each
+    status: "confirmed",
+    paymentMethod: "upi",
+    contributedAt: "2026-01-01",
+    createdBy: "u1",
+    createdAt: "2026-01-01",
+    updatedAt: "2026-01-01",
+  }));
+
+  const sharedExpenses: Expense[] = [
+    {
+      id: "sw_hotel",
+      tripId: "goa",
+      title: "Hotel Booking",
+      category: "accommodation",
+      amountPaise: 1200000, // ₹12,000
+      paymentSource: "shared_wallet",
+      splitMethod: "equal",
+      paidByMemberId: "A", // recorded by wallet manager
+      payers: [],
+      shares: fiveMembers.map((m) => ({ id: `sh_h_${m.id}`, expenseId: "sw_hotel", memberId: m.id, amountPaise: 240000 })),
+      occurredAt: "2026-01-02",
+      createdBy: "u1",
+      createdAt: "2026-01-02",
+      updatedAt: "2026-01-02",
+    },
+    {
+      id: "sw_fuel",
+      tripId: "goa",
+      title: "Fuel",
+      category: "fuel",
+      amountPaise: 300000, // ₹3,000
+      paymentSource: "shared_wallet",
+      splitMethod: "equal",
+      paidByMemberId: "A",
+      payers: [],
+      shares: fiveMembers.map((m) => ({ id: `sh_f_${m.id}`, expenseId: "sw_fuel", memberId: m.id, amountPaise: 60000 })),
+      occurredAt: "2026-01-02",
+      createdBy: "u1",
+      createdAt: "2026-01-02",
+      updatedAt: "2026-01-02",
+    },
+    {
+      id: "sw_dinner",
+      tripId: "goa",
+      title: "Group Dinner",
+      category: "food",
+      amountPaise: 500000, // ₹5,000
+      paymentSource: "shared_wallet",
+      splitMethod: "equal",
+      paidByMemberId: "A",
+      payers: [],
+      shares: fiveMembers.map((m) => ({ id: `sh_d_${m.id}`, expenseId: "sw_dinner", memberId: m.id, amountPaise: 100000 })),
+      occurredAt: "2026-01-02",
+      createdBy: "u1",
+      createdAt: "2026-01-02",
+      updatedAt: "2026-01-02",
+    },
+  ];
+
+  it("Scenario 1: ₹50,000 pool - ₹20,000 shared expenses = ₹30,000 remaining with ZERO personal credit/debt", () => {
+    const wallet = computeWalletSummary(fiveContributions, [], sharedExpenses);
+    expect(wallet.confirmedContributionsPaise).toBe(5000000);
+    expect(wallet.sharedWalletExpensesPaise).toBe(2000000);
+    expect(wallet.availableBalancePaise).toBe(3000000); // ₹30,000
+
+    const balances = computeMemberBalances(fiveMembers, sharedExpenses, fiveContributions, []);
+    for (const b of balances) {
+      expect(b.confirmedContributionPaise).toBe(1000000);
+      expect(b.personalPaidPaise).toBe(0);
+      expect(b.personalExpenseSharePaise).toBe(0);
+      expect(b.totalExpenseSharePaise).toBe(400000); // ₹4,000 reporting share each
+      expect(b.netBalancePaise).toBe(0);
+    }
+    expect(simplifyDebts(balances)).toEqual([]);
+  });
+
+  it("Scenario 2: Member B pays ₹3,000 personally — wallet stays ₹30,000 while personal balances update", () => {
+    const personalB: Expense = {
+      id: "pers_b",
+      tripId: "goa",
+      title: "Group Activity",
+      category: "activities",
+      amountPaise: 300000, // ₹3,000
+      paymentSource: "personal",
+      splitMethod: "equal",
+      paidByMemberId: "B",
+      payers: [{ id: "py_b", expenseId: "pers_b", memberId: "B", amountPaise: 300000 }],
+      shares: fiveMembers.map((m) => ({ id: `sh_pb_${m.id}`, expenseId: "pers_b", memberId: m.id, amountPaise: 60000 })),
+      occurredAt: "2026-01-03",
+      createdBy: "u1",
+      createdAt: "2026-01-03",
+      updatedAt: "2026-01-03",
+    };
+
+    const allExpenses = [...sharedExpenses, personalB];
+    const wallet = computeWalletSummary(fiveContributions, [], allExpenses);
+    expect(wallet.availableBalancePaise).toBe(3000000); // Still ₹30,000!
+
+    const balances = computeMemberBalances(fiveMembers, allExpenses, fiveContributions, []);
+    const memberA = balances.find((b) => b.memberId === "A")!;
+    const memberB = balances.find((b) => b.memberId === "B")!;
+    expect(memberB.personalPaidPaise).toBe(300000);
+    expect(memberB.netBalancePaise).toBe(240000); // +₹2,400 owed to B
+    expect(memberA.netBalancePaise).toBe(-60000); // Wallet manager A owes ₹600 like everyone else!
+  });
+
+  it("Scenario 3: ₹10,000 multi-payer (A ₹4k, B ₹3k, C ₹3k) — no wallet deduction, exact balances", () => {
+    const multi: Expense = {
+      id: "mp_1",
+      tripId: "goa",
+      title: "Yacht Charter",
+      category: "activities",
+      amountPaise: 1000000, // ₹10,000
+      paymentSource: "multiple_payers",
+      splitMethod: "equal",
+      payers: [
+        { id: "py_ma", expenseId: "mp_1", memberId: "A", amountPaise: 400000 },
+        { id: "py_mb", expenseId: "mp_1", memberId: "B", amountPaise: 300000 },
+        { id: "py_mc", expenseId: "mp_1", memberId: "C", amountPaise: 300000 },
+      ],
+      shares: fiveMembers.map((m) => ({ id: `sh_mp_${m.id}`, expenseId: "mp_1", memberId: m.id, amountPaise: 200000 })),
+      occurredAt: "2026-01-04",
+      createdBy: "u1",
+      createdAt: "2026-01-04",
+      updatedAt: "2026-01-04",
+    };
+
+    const allExpenses = [...sharedExpenses, multi];
+    const wallet = computeWalletSummary(fiveContributions, [], allExpenses);
+    expect(wallet.availableBalancePaise).toBe(3000000); // Still ₹30,000!
+
+    const balances = computeMemberBalances(fiveMembers, allExpenses, fiveContributions, []);
+    expect(balances.find((b) => b.memberId === "A")!.netBalancePaise).toBe(200000); // +₹2,000
+    expect(balances.find((b) => b.memberId === "B")!.netBalancePaise).toBe(100000); // +₹1,000
+    expect(balances.find((b) => b.memberId === "C")!.netBalancePaise).toBe(100000); // +₹1,000
+    expect(balances.find((b) => b.memberId === "D")!.netBalancePaise).toBe(-200000); // -₹2,000
+    expect(balances.find((b) => b.memberId === "E")!.netBalancePaise).toBe(-200000); // -₹2,000
+    const debts = simplifyDebts(balances);
+    expect(debts.reduce((s, d) => s + d.amountPaise, 0)).toBe(400000); // ₹4,000 total settled
+  });
+});
