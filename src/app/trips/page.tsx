@@ -204,12 +204,21 @@ export default function MyTripsPage() {
         <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
           <div>
             <div className="flex items-center gap-2.5 mb-2">
-              <div
-                className="flex h-9 w-9 items-center justify-center rounded-full text-xs font-bold text-white shadow-sm"
-                style={{ background: "linear-gradient(135deg, #059669, #0284c7)" }}
-              >
-                {profile.fullName.slice(0, 2).toUpperCase()}
-              </div>
+              {profile.avatarUrl ? (
+                <img
+                  src={profile.avatarUrl}
+                  alt={profile.fullName}
+                  referrerPolicy="no-referrer"
+                  className="h-9 w-9 rounded-full object-cover shadow-sm ring-2 ring-emerald-500/30"
+                />
+              ) : (
+                <div
+                  className="flex h-9 w-9 items-center justify-center rounded-full text-xs font-bold text-white shadow-sm"
+                  style={{ background: "linear-gradient(135deg, #059669, #0284c7)" }}
+                >
+                  {profile.fullName.slice(0, 2).toUpperCase()}
+                </div>
+              )}
               <span className="text-xs font-semibold" style={{ color: "var(--text-muted)" }}>
                 Welcome back, {profile.fullName}
                 {profile.isDemo && " · Demo Workspace"}

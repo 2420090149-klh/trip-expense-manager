@@ -100,8 +100,19 @@ function AuthContent() {
         if (signedIn) {
           router.replace("/trips");
         }
-      } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : "Firebase Google Sign-In failed.");
+      } catch (err: unknown) {
+        const code = (err as { code?: string })?.code;
+        if (code === "auth/popup-closed-by-user") {
+          setInfoMsg("Sign-in window was closed. Click Continue with Google to try again.");
+        } else if (code === "auth/unauthorized-domain") {
+          setErrorMsg(
+            `This domain (${typeof window !== "undefined" ? window.location.hostname : "current host"}) is not yet authorized in Firebase Console → Authentication → Settings → Authorized domains.`
+          );
+        } else if (code === "auth/network-request-failed") {
+          setErrorMsg("Network error during Google Sign-In. Check your internet connection and try again.");
+        } else {
+          setErrorMsg(err instanceof Error ? err.message : "Firebase Google Sign-In failed.");
+        }
       } finally {
         setLoading(false);
       }

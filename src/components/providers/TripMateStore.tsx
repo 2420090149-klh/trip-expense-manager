@@ -4,7 +4,7 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import { getLocalDB } from "@/lib/db/dexie";
 import { buildDemoSeedData, DEMO_USER_ID } from "@/lib/finance/demo-data";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
-import { onAuthStateChanged } from "firebase/auth";
+import { getRedirectResult, onAuthStateChanged } from "firebase/auth";
 import {
   getFirebaseAuth,
   isFirebaseConfigured,
@@ -334,6 +334,18 @@ export function TripMateProvider({ children }: { children: React.ReactNode }) {
     let unsubscribeFirebase: (() => void) | undefined;
     const fbAuth = getFirebaseAuth();
     if (fbAuth) {
+      getRedirectResult(fbAuth).catch((err) => {
+        const code = (err as { code?: string })?.code;
+        if (code && code !== "auth/popup-closed-by-user") {
+          pushToast(
+            code === "auth/unauthorized-domain"
+              ? "Add this domain under Firebase Console → Auth → Authorized domains."
+              : "Google Sign-In redirect failed. Please try again.",
+            "error"
+          );
+        }
+      });
+
       unsubscribeFirebase = onAuthStateChanged(fbAuth, async (fbUser) => {
         if (fbUser) {
           const db = getLocalDB();
