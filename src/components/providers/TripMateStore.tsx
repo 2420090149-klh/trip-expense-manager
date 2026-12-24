@@ -17,6 +17,7 @@ import type {
   Contribution,
   ContributionStatus,
   CurrencyCode,
+  DepositStatus,
   Expense,
   MemberRole,
   PaymentMethod,
@@ -28,7 +29,13 @@ import type {
   UserProfile,
   WalletTransaction,
 } from "@/lib/types";
-import { generateId, generateInviteCode, getInitials, pickAvatarColor } from "@/lib/utils";
+import {
+  generateId,
+  generateInviteCode,
+  generateInviteToken,
+  getInitials,
+  pickAvatarColor,
+} from "@/lib/utils";
 
 interface ToastMessage {
   id: string;
@@ -79,6 +86,8 @@ interface TripMateContextValue {
     targetContributionPaise?: number;
   }) => Promise<Trip>;
   joinTripByCode: (code: string) => Promise<{ ok: boolean; trip?: Trip; message: string }>;
+  joinTripByToken: (token: string) => Promise<{ ok: boolean; trip?: Trip; message: string }>;
+  ensureTripInviteToken: (tripId: string, regenerate?: boolean) => Promise<string>;
   resetDemoData: () => Promise<void>;
   loadDemoTrips: () => Promise<void>;
 
@@ -91,8 +100,10 @@ interface TripMateContextValue {
   addContribution: (input: {
     tripId: string;
     memberId: string;
+    recipientMemberId?: string;
     amountPaise: number;
     status: ContributionStatus;
+    depositStatus?: DepositStatus;
     isAdditional?: boolean;
     paymentMethod: PaymentMethod;
     reference?: string;
@@ -101,6 +112,12 @@ interface TripMateContextValue {
     contributedAt?: string;
   }) => Promise<Contribution>;
   confirmContribution: (contributionId: string) => Promise<void>;
+  depositContributionToWallet: (
+    contributionId: string,
+    depositAmountPaise: number,
+    note?: string
+  ) => Promise<void>;
+  reverseContribution: (contributionId: string, reason: string) => Promise<void>;
   addWalletTransaction: (input: {
     tripId: string;
     type: "refund" | "adjustment";
@@ -750,8 +767,10 @@ export function TripMateProvider({ children }: { children: React.ReactNode }) {
     async (input: {
       tripId: string;
       memberId: string;
+      recipientMemberId?: string;
       amountPaise: number;
       status: ContributionStatus;
+      depositStatus?: DepositStatus;
       isAdditional?: boolean;
       paymentMethod: PaymentMethod;
       reference?: string;
@@ -762,18 +781,35 @@ export function TripMateProvider({ children }: { children: React.ReactNode }) {
       const db = getLocalDB();
       const now = new Date().toISOString();
       const memberName = members.find((m) => m.id === input.memberId)?.name ?? "Member";
+      const recipientId = input.recipientMemberId || input.memberId;
+      const recipientName = members.find((m) => m.id === recipientId)?.name ?? memberName;
+
+      // Determine exact deposit status:
+      // - "received" means physically handed to collector, NOT yet in Common Wallet!
+      // - "deposited" / "confirmed" without explicit "received" enters the Common Wallet immediately.
+      const effectiveDepositStatus: DepositStatus =
+        input.depositStatus || (input.status === "confirmed" ? "deposited" : "pending");
+      const depositedAmountPaise =
+        effectiveDepositStatus === "deposited" ? Math.round(input.amountPaise) : 0;
+
       const contribution: Contribution = {
         id: generateId("contrib"),
         tripId: input.tripId,
         memberId: input.memberId,
+        recipientMemberId: recipientId,
+        recordedByMemberId: members.find((m) => m.tripId === input.tripId && m.userId === profile?.id)?.id,
         amountPaise: Math.round(input.amountPaise),
-        status: input.status,
+        depositedAmountPaise,
+        depositStatus: effectiveDepositStatus,
+        status: effectiveDepositStatus === "deposited" ? "confirmed" : input.status,
         isAdditional: input.isAdditional,
         paymentMethod: input.paymentMethod,
         reference: input.reference?.trim() || undefined,
         note: input.note?.trim() || undefined,
         proofUrl: input.proofUrl,
         contributedAt: input.contributedAt || now,
+        receivedAt:
+          effectiveDepositStatus === "received" || effectiveDepositStatus === "deposited" ? now : undefined,
         createdBy: profile?.id || DEMO_USER_ID,
         createdAt: now,
         updatedAt: now,
@@ -782,15 +818,15 @@ export function TripMateProvider({ children }: { children: React.ReactNode }) {
       await db.contributions.put(contribution);
       setContributions((prev) => [contribution, ...prev]);
 
-      // Only confirmed contributions enter the wallet ledger!
-      if (contribution.status === "confirmed") {
+      // CRITICAL: Only deposited money enters the Common Wallet ledger!
+      if (depositedAmountPaise > 0) {
         const wtx: WalletTransaction = {
           id: `wtx_${contribution.id}`,
           tripId: input.tripId,
           type: input.isAdditional ? "additional_contribution" : "contribution",
-          amountPaise: contribution.amountPaise,
+          amountPaise: depositedAmountPaise,
           direction: "inflow",
-          title: `${input.isAdditional ? "Additional contribution" : "Contribution"} from ${memberName}`,
+          title: `${input.isAdditional ? "Additional contribution" : "Contribution"} from ${memberName}${recipientId !== input.memberId ? ` (via ${recipientName})` : ""}`,
           memberId: input.memberId,
           linkedContributionId: contribution.id,
           note: input.note,
@@ -804,48 +840,240 @@ export function TripMateProvider({ children }: { children: React.ReactNode }) {
       await enqueueSync("contribution", contribution.id, "create", contribution, input.tripId);
       await logActivityAndNotify({
         tripId: input.tripId,
-        action: `Recorded ${input.status} contribution from ${memberName}`,
+        action:
+          effectiveDepositStatus === "received"
+            ? `${memberName} handed contribution to ${recipientName} (awaiting wallet deposit)`
+            : `Recorded ${effectiveDepositStatus} contribution from ${memberName}${recipientId !== input.memberId ? ` received by ${recipientName}` : ""}`,
         entityType: "contribution",
-        notifTitle: input.status === "confirmed" ? "Contribution confirmed" : "Pending contribution",
-        notifMessage: `${memberName} added a ${input.status} wallet contribution.`,
+        notifTitle:
+          effectiveDepositStatus === "deposited"
+            ? "Deposited to Common Wallet"
+            : effectiveDepositStatus === "received"
+            ? "Received by collector"
+            : "Pending contribution",
+        notifMessage:
+          effectiveDepositStatus === "received"
+            ? `${recipientName} received funds from ${memberName}. Deposit to pool to update Common Wallet.`
+            : `${memberName} recorded a contribution (${effectiveDepositStatus}).`,
         notifType: "contribution",
         amountPaise: contribution.amountPaise,
         entityId: contribution.id,
       });
-      pushToast(`Contribution ${input.status === "confirmed" ? "recorded" : "saved as pending"}`, "success");
+      pushToast(
+        effectiveDepositStatus === "deposited"
+          ? "Deposited into Common Wallet"
+          : effectiveDepositStatus === "received"
+          ? `Recorded as received by ${recipientName} (awaiting deposit)`
+          : "Contribution saved as pending",
+        "success"
+      );
       return contribution;
     },
     [enqueueSync, logActivityAndNotify, members, profile, pushToast]
   );
 
-  const confirmContribution = useCallback(
-    async (contributionId: string) => {
+  const depositContributionToWallet = useCallback(
+    async (contributionId: string, depositAmountPaise: number, note?: string) => {
       const target = contributions.find((c) => c.id === contributionId);
-      if (!target || target.status === "confirmed") return;
+      if (!target || target.depositStatus === "reversed" || target.status === "cancelled") return;
+
+      const alreadyDeposited = Math.round(target.depositedAmountPaise ?? 0);
+      const remaining = Math.max(0, Math.round(target.amountPaise) - alreadyDeposited);
+      const toDeposit = Math.min(Math.round(depositAmountPaise), remaining);
+      if (toDeposit <= 0) {
+        pushToast("Contribution is already fully deposited in the Common Wallet.", "info");
+        return;
+      }
+
       const now = new Date().toISOString();
-      const updated: Contribution = { ...target, status: "confirmed", updatedAt: now };
+      const newDeposited = alreadyDeposited + toDeposit;
+      const isFull = newDeposited >= Math.round(target.amountPaise);
+      const updated: Contribution = {
+        ...target,
+        depositedAmountPaise: newDeposited,
+        depositStatus: isFull ? "deposited" : "partially_deposited",
+        status: isFull ? "confirmed" : target.status,
+        receivedAt: target.receivedAt || now,
+        updatedAt: now,
+      };
+
       const memberName = members.find((m) => m.id === target.memberId)?.name ?? "Member";
+      const collectorName =
+        members.find((m) => m.id === (target.recipientMemberId || target.memberId))?.name ?? "Collector";
+
       const wtx: WalletTransaction = {
-        id: `wtx_${target.id}`,
+        id: generateId("wtx_dep"),
         tripId: target.tripId,
         type: target.isAdditional ? "additional_contribution" : "contribution",
-        amountPaise: target.amountPaise,
+        amountPaise: toDeposit,
         direction: "inflow",
-        title: `Contribution from ${memberName}`,
+        title: `Pool deposit: ${memberName} (via ${collectorName})`,
         memberId: target.memberId,
         linkedContributionId: target.id,
-        note: target.note,
+        note: note?.trim() || (isFull ? "Full deposit into Common Wallet" : "Partial deposit into Common Wallet"),
+        authorizedBy: profile?.fullName || collectorName,
         occurredAt: now,
         createdAt: now,
       };
+
       const db = getLocalDB();
       await Promise.all([db.contributions.put(updated), db.walletTransactions.put(wtx)]);
       setContributions((prev) => prev.map((c) => (c.id === contributionId ? updated : c)));
       setWalletTransactions((prev) => [wtx, ...prev]);
-      await enqueueSync("contribution", contributionId, "update", { status: "confirmed" }, target.tripId);
-      pushToast(`Confirmed ${memberName}'s contribution`, "success");
+
+      await enqueueSync("contribution", contributionId, "update", { depositAmountPaise: toDeposit, note }, target.tripId);
+      await logActivityAndNotify({
+        tripId: target.tripId,
+        action: `${collectorName} deposited ${isFull ? "full" : "partial"} contribution from ${memberName} into Common Wallet`,
+        entityType: "wallet",
+        notifTitle: isFull ? "Full deposit to Common Wallet" : "Partial deposit to Common Wallet",
+        notifMessage: `${collectorName} transferred collected funds from ${memberName} to the pool.`,
+        notifType: "contribution",
+        amountPaise: toDeposit,
+        entityId: target.id,
+      });
+      pushToast(
+        isFull ? "Full amount deposited into Common Wallet" : "Partial deposit added to Common Wallet",
+        "success"
+      );
     },
-    [contributions, enqueueSync, members, pushToast]
+    [contributions, enqueueSync, logActivityAndNotify, members, profile, pushToast]
+  );
+
+  const reverseContribution = useCallback(
+    async (contributionId: string, reason: string) => {
+      const target = contributions.find((c) => c.id === contributionId);
+      if (!target || target.depositStatus === "reversed") return;
+
+      const now = new Date().toISOString();
+      const deposited = Math.round(target.depositedAmountPaise ?? (target.status === "confirmed" ? target.amountPaise : 0));
+      const updated: Contribution = {
+        ...target,
+        status: "cancelled",
+        depositStatus: "reversed",
+        depositedAmountPaise: 0,
+        reversedAt: now,
+        reversalReason: reason.trim() || "Audited reversal",
+        updatedAt: now,
+      };
+
+      const db = getLocalDB();
+      await db.contributions.put(updated);
+      setContributions((prev) => prev.map((c) => (c.id === contributionId ? updated : c)));
+
+      if (deposited > 0) {
+        const memberName = members.find((m) => m.id === target.memberId)?.name ?? "Member";
+        const wtx: WalletTransaction = {
+          id: generateId("wtx_rev"),
+          tripId: target.tripId,
+          type: "adjustment",
+          direction: "outflow",
+          amountPaise: deposited,
+          title: `Reversal: ${memberName}'s contribution`,
+          memberId: target.memberId,
+          linkedContributionId: target.id,
+          note: updated.reversalReason,
+          authorizedBy: profile?.fullName || "Admin",
+          occurredAt: now,
+          createdAt: now,
+        };
+        await db.walletTransactions.put(wtx);
+        setWalletTransactions((prev) => [wtx, ...prev]);
+      }
+
+      await enqueueSync("contribution", contributionId, "update", { depositStatus: "reversed", reason }, target.tripId);
+      await logActivityAndNotify({
+        tripId: target.tripId,
+        action: `Reversed contribution record (${updated.reversalReason})`,
+        entityType: "wallet",
+        notifTitle: "Contribution reversed",
+        notifMessage: updated.reversalReason || "An authorized reversal was logged.",
+        notifType: "contribution",
+        amountPaise: target.amountPaise,
+        entityId: target.id,
+      });
+      pushToast("Contribution reversed with audit trail", "info");
+    },
+    [contributions, enqueueSync, logActivityAndNotify, members, profile, pushToast]
+  );
+
+  const ensureTripInviteToken = useCallback(
+    async (tripId: string, regenerate = false): Promise<string> => {
+      const target = trips.find((t) => t.id === tripId);
+      if (!target) return "";
+      if (target.inviteToken && !regenerate) return target.inviteToken;
+
+      const token = generateInviteToken();
+      const updated: Trip = { ...target, inviteToken: token, updatedAt: new Date().toISOString() };
+      const db = getLocalDB();
+      await db.trips.put(updated);
+      setTrips((prev) => prev.map((t) => (t.id === tripId ? updated : t)));
+      await enqueueSync("trip", tripId, "update", { inviteToken: token }, tripId);
+      if (regenerate) pushToast("New secure invitation link generated", "success");
+      return token;
+    },
+    [enqueueSync, pushToast, trips]
+  );
+
+  const joinTripByToken = useCallback(
+    async (token: string): Promise<{ ok: boolean; trip?: Trip; message: string }> => {
+      const db = getLocalDB();
+      const all = await db.trips.toArray();
+      const target = all.find(
+        (t) => t.inviteToken === token || t.inviteCode.toUpperCase() === token.toUpperCase()
+      );
+      if (!target) {
+        return { ok: false, message: "Invitation link is invalid, expired, or has been revoked." };
+      }
+      const existingMembers = await db.members.where("tripId").equals(target.id).toArray();
+      const alreadyIn = existingMembers.some(
+        (m) =>
+          (profile?.id && m.userId === profile.id) ||
+          (profile?.email && m.email && m.email.toLowerCase() === profile.email.toLowerCase())
+      );
+      if (alreadyIn) {
+        return { ok: true, trip: target, message: `You're already a member of "${target.name}".` };
+      }
+
+      const newMember: TripMember = {
+        id: generateId("mem"),
+        tripId: target.id,
+        userId: profile?.id || DEMO_USER_ID,
+        name: profile?.fullName || "New Traveler",
+        email: profile?.email,
+        avatarUrl: profile?.avatarUrl,
+        initials: getInitials(profile?.fullName || "NT"),
+        avatarColor: pickAvatarColor(profile?.fullName || token),
+        role: "member",
+        isWalletManager: false,
+        joinedAt: new Date().toISOString(),
+      };
+      await db.members.put(newMember);
+      setMembers((prev) => [...prev, newMember]);
+      await enqueueSync("member", newMember.id, "create", newMember, target.id);
+      await logActivityAndNotify({
+        tripId: target.id,
+        action: `${newMember.name} joined via invitation link`,
+        entityType: "member",
+        notifTitle: "Member joined",
+        notifMessage: `${newMember.name} joined ${target.name}.`,
+        notifType: "member",
+        entityId: newMember.id,
+      });
+      pushToast(`Joined "${target.name}"!`, "success");
+      return { ok: true, trip: target, message: `Successfully joined "${target.name}"!` };
+    },
+    [enqueueSync, logActivityAndNotify, profile, pushToast]
+  );
+
+  const confirmContribution = useCallback(
+    async (contributionId: string) => {
+      const target = contributions.find((c) => c.id === contributionId);
+      if (!target) return;
+      const remaining = Math.max(0, Math.round(target.amountPaise) - Math.round(target.depositedAmountPaise ?? 0));
+      await depositContributionToWallet(contributionId, remaining || target.amountPaise, "Confirmed & deposited to pool");
+    },
+    [contributions, depositContributionToWallet]
   );
 
   const addWalletTransaction = useCallback(
@@ -1223,6 +1451,8 @@ export function TripMateProvider({ children }: { children: React.ReactNode }) {
         refreshSupabaseSession,
         createTrip,
         joinTripByCode,
+        joinTripByToken,
+        ensureTripInviteToken,
         resetDemoData,
         loadDemoTrips,
         addMember,
@@ -1230,6 +1460,8 @@ export function TripMateProvider({ children }: { children: React.ReactNode }) {
         toggleMemberRole,
         addContribution,
         confirmContribution,
+        depositContributionToWallet,
+        reverseContribution,
         addWalletTransaction,
         transferWalletHolder,
         addExpense,

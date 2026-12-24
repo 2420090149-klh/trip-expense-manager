@@ -23,6 +23,7 @@ import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { SyncStatusPill } from "@/components/ui/SyncStatusPill";
 import { Modal } from "@/components/ui/Modal";
 import { LogoutConfirmModal } from "@/components/ui/LogoutConfirmModal";
+import { InstallAppButton } from "@/components/ui/InstallAppButton";
 import { useTripMate } from "@/components/providers/TripMateStore";
 import { computeWalletSummary, scopeTripData } from "@/lib/finance/ledger";
 import { formatMoney, toPaise } from "@/lib/finance/money";
@@ -185,6 +186,7 @@ export default function MyTripsPage() {
               <SyncStatusPill compact />
             </div>
 
+            <InstallAppButton compact />
             <ThemeToggle compact />
 
             <button

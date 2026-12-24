@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { calculateSplits, validateMultiplePayers } from "@/lib/finance/splits";
 import {
+  computeCollectionOverview,
   computeMemberBalances,
   computeWalletSummary,
   scopeTripData,
@@ -398,5 +399,103 @@ describe("Reference Common Wallet Accounting Scenarios (₹50,000 Pool)", () => 
     expect(balances.find((b) => b.memberId === "E")!.netBalancePaise).toBe(-200000); // -₹2,000
     const debts = simplifyDebts(balances);
     expect(debts.reduce((s, d) => s + d.amountPaise, 0)).toBe(400000); // ₹4,000 total settled
+  });
+});
+
+describe("Contribution Collection & Reconciliation (Acceptance Tests A–D)", () => {
+  const group: TripMember[] = [
+    { id: "rahul", tripId: "g1", name: "Rahul", initials: "RH", avatarColor: "#0284c7", role: "member", targetContributionPaise: 1000000, joinedAt: "2026-01-01" },
+    { id: "harshitha", tripId: "g1", name: "Harshitha", initials: "HA", avatarColor: "#e55844", role: "member", targetContributionPaise: 1000000, joinedAt: "2026-01-01" },
+    { id: "dheeran", tripId: "g1", name: "Dheeran", initials: "DH", avatarColor: "#059669", role: "member", targetContributionPaise: 1000000, joinedAt: "2026-01-01" },
+    { id: "sanjay", tripId: "g1", name: "Sanjay", initials: "SA", avatarColor: "#d97706", role: "admin", isWalletManager: true, targetContributionPaise: 1000000, joinedAt: "2026-01-01" },
+  ];
+
+  it("Test A: Multiple members give ₹10,000 each to Sanjay (received, NOT yet deposited) — wallet stays ₹0", () => {
+    const receivedOnly: Contribution[] = ["rahul", "harshitha", "dheeran"].map((id, i) => ({
+      id: `col_${i}`,
+      tripId: "g1",
+      memberId: id,
+      recipientMemberId: "sanjay",
+      amountPaise: 1000000,
+      depositedAmountPaise: 0,
+      depositStatus: "received",
+      status: "pending",
+      paymentMethod: "cash",
+      contributedAt: "2026-01-01",
+      createdBy: "sanjay",
+      createdAt: "2026-01-01",
+      updatedAt: "2026-01-01",
+    }));
+
+    const wallet = computeWalletSummary(receivedOnly, [], []);
+    expect(wallet.availableBalancePaise).toBe(0); // NOT in wallet until deposited!
+
+    const overview = computeCollectionOverview(group, receivedOnly);
+    expect(overview.totalCollectedPaise).toBe(3000000);
+    expect(overview.totalDepositedPaise).toBe(0);
+    expect(overview.totalReceivedAwaitingDepositPaise).toBe(3000000);
+    expect(overview.collectors[0]).toMatchObject({
+      collectorMemberId: "sanjay",
+      collectorName: "Sanjay",
+      receivedPaise: 3000000,
+      depositedPaise: 0,
+      awaitingDepositPaise: 3000000,
+      transactionCount: 3,
+    });
+  });
+
+  it("Test B: Sanjay deposits full ₹30,000 — wallet becomes ₹30,000 and awaiting deposit becomes ₹0", () => {
+    const deposited: Contribution[] = ["rahul", "harshitha", "dheeran"].map((id, i) => ({
+      id: `col_${i}`,
+      tripId: "g1",
+      memberId: id,
+      recipientMemberId: "sanjay",
+      amountPaise: 1000000,
+      depositedAmountPaise: 1000000,
+      depositStatus: "deposited",
+      status: "confirmed",
+      paymentMethod: "upi",
+      contributedAt: "2026-01-01",
+      createdBy: "sanjay",
+      createdAt: "2026-01-01",
+      updatedAt: "2026-01-01",
+    }));
+
+    const wallet = computeWalletSummary(deposited, [], []);
+    expect(wallet.availableBalancePaise).toBe(3000000);
+
+    const overview = computeCollectionOverview(group, deposited);
+    expect(overview.totalDepositedPaise).toBe(3000000);
+    expect(overview.totalReceivedAwaitingDepositPaise).toBe(0);
+  });
+
+  it("Test C: Partial deposit — Sanjay receives ₹30,000 but deposits ₹20,000 (₹10,000 awaiting)", () => {
+    const partial: Contribution[] = [
+      { id: "c1", tripId: "g1", memberId: "rahul", recipientMemberId: "sanjay", amountPaise: 1000000, depositedAmountPaise: 1000000, depositStatus: "deposited", status: "confirmed", paymentMethod: "upi", contributedAt: "2026-01-01", createdBy: "sanjay", createdAt: "2026-01-01", updatedAt: "2026-01-01" },
+      { id: "c2", tripId: "g1", memberId: "harshitha", recipientMemberId: "sanjay", amountPaise: 1000000, depositedAmountPaise: 1000000, depositStatus: "deposited", status: "confirmed", paymentMethod: "upi", contributedAt: "2026-01-01", createdBy: "sanjay", createdAt: "2026-01-01", updatedAt: "2026-01-01" },
+      { id: "c3", tripId: "g1", memberId: "dheeran", recipientMemberId: "sanjay", amountPaise: 1000000, depositedAmountPaise: 0, depositStatus: "received", status: "pending", paymentMethod: "cash", contributedAt: "2026-01-01", createdBy: "sanjay", createdAt: "2026-01-01", updatedAt: "2026-01-01" },
+    ];
+
+    const wallet = computeWalletSummary(partial, [], []);
+    expect(wallet.availableBalancePaise).toBe(2000000); // Only ₹20,000 deposited!
+
+    const overview = computeCollectionOverview(group, partial);
+    expect(overview.totalCollectedPaise).toBe(3000000);
+    expect(overview.totalDepositedPaise).toBe(2000000);
+    expect(overview.totalReceivedAwaitingDepositPaise).toBe(1000000);
+  });
+
+  it("Test D: Multiple collectors — Rahul collects ₹10,000 and Sanjay collects ₹20,000", () => {
+    const multiCollectors: Contribution[] = [
+      { id: "c1", tripId: "g1", memberId: "harshitha", recipientMemberId: "rahul", amountPaise: 1000000, depositedAmountPaise: 0, depositStatus: "received", status: "pending", paymentMethod: "cash", contributedAt: "2026-01-01", createdBy: "rahul", createdAt: "2026-01-01", updatedAt: "2026-01-01" },
+      { id: "c2", tripId: "g1", memberId: "dheeran", recipientMemberId: "sanjay", amountPaise: 1000000, depositedAmountPaise: 1000000, depositStatus: "deposited", status: "confirmed", paymentMethod: "upi", contributedAt: "2026-01-01", createdBy: "sanjay", createdAt: "2026-01-01", updatedAt: "2026-01-01" },
+      { id: "c3", tripId: "g1", memberId: "sanjay", recipientMemberId: "sanjay", amountPaise: 1000000, depositedAmountPaise: 1000000, depositStatus: "deposited", status: "confirmed", paymentMethod: "upi", contributedAt: "2026-01-01", createdBy: "sanjay", createdAt: "2026-01-01", updatedAt: "2026-01-01" },
+    ];
+
+    const overview = computeCollectionOverview(group, multiCollectors);
+    expect(overview.totalCollectedPaise).toBe(3000000);
+    expect(overview.collectors.length).toBe(2);
+    expect(overview.collectors.find((c) => c.collectorMemberId === "sanjay")?.receivedPaise).toBe(2000000);
+    expect(overview.collectors.find((c) => c.collectorMemberId === "rahul")?.receivedPaise).toBe(1000000);
   });
 });

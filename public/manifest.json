@@ -1,7 +1,7 @@
 {
   "name": "Trip Expense Manager — Group Travel Expense Platform",
-  "short_name": "TripExpense",
-  "description": "Travel Together. Spend Smarter. Settle Easier. Shared trip wallet, expense splitting, receipt scanning & offline-first settlements.",
+  "short_name": "TripMate",
+  "description": "Travel Together. Spend Smarter. Settle Easier. Common trip wallet, contribution collection, expense splitting, receipt scanning & offline-first settlements.",
   "start_url": "/trips",
   "display": "standalone",
   "orientation": "portrait-primary",
@@ -20,6 +20,36 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "My Trips",
+      "short_name": "Trips",
+      "description": "Open your trips dashboard",
+      "url": "/trips",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Add Expense",
+      "short_name": "Expense",
+      "description": "Quickly record a trip expense",
+      "url": "/trips?shortcut=expense",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Add Contribution",
+      "short_name": "Contribute",
+      "description": "Record a contribution or collection",
+      "url": "/trips?shortcut=contribution",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Scan Receipt",
+      "short_name": "Scan",
+      "description": "Scan a bill with OCR",
+      "url": "/trips?shortcut=receipts",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
     }
   ],
   "categories": ["finance", "travel", "productivity"]

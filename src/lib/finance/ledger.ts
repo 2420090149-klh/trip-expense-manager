@@ -1,4 +1,6 @@
 import type {
+  CollectionOverview,
+  CollectorSummary,
   Contribution,
   Expense,
   MemberBalance,
@@ -10,23 +12,41 @@ import type {
 } from "@/lib/types";
 
 /**
+ * Returns the exact integer paise portion of a contribution that has
+ * ACTUALLY entered the Common Wallet.
+ * - Reversed/cancelled/pending: 0
+ * - Explicit depositedAmountPaise set: clamped to [0, amountPaise]
+ * - Legacy confirmed contribution without depositStatus/depositedAmountPaise: full amountPaise
+ */
+export function getDepositedContributionPaise(c: Contribution): number {
+  if (c.status === "cancelled" || c.depositStatus === "reversed") return 0;
+  if (typeof c.depositedAmountPaise === "number") {
+    return Math.max(0, Math.min(Math.round(c.amountPaise), Math.round(c.depositedAmountPaise)));
+  }
+  if (c.depositStatus === "received" || c.depositStatus === "pending") return 0;
+  if (c.status === "confirmed") return Math.round(c.amountPaise);
+  return 0;
+}
+
+/**
  * Shared Trip Wallet Accounting Formula:
- * Available Wallet Balance = Confirmed Contributions + Refunds + Positive Adjustments
+ * Available Wallet Balance = Deposited/Confirmed Contributions + Refunds + Positive Adjustments
  *                          - Shared Wallet Expenses - Negative Adjustments
  *
- * CRITICAL: Pending or cancelled contributions NEVER affect the available balance.
+ * CRITICAL: Pending, reversed, or received-but-NOT-deposited contributions NEVER affect the available balance.
  */
 export function computeWalletSummary(
   contributions: Contribution[],
   walletTransactions: WalletTransaction[],
   expenses: Expense[]
 ): WalletSummary {
-  const confirmedContributionsPaise = contributions
-    .filter((c) => c.status === "confirmed")
-    .reduce((sum, c) => sum + Math.round(c.amountPaise), 0);
+  const confirmedContributionsPaise = contributions.reduce(
+    (sum, c) => sum + getDepositedContributionPaise(c),
+    0
+  );
 
   const pendingContributionsPaise = contributions
-    .filter((c) => c.status === "pending")
+    .filter((c) => c.status === "pending" && c.depositStatus !== "reversed" && c.depositStatus !== "received")
     .reduce((sum, c) => sum + Math.round(c.amountPaise), 0);
 
   const refundsPaise = walletTransactions
@@ -61,6 +81,75 @@ export function computeWalletSummary(
     negativeAdjustmentsPaise,
     sharedWalletExpensesPaise,
     availableBalancePaise,
+  };
+}
+
+/**
+ * Member-to-member contribution collection & reconciliation overview.
+ * Tracks Contributor -> Collector -> Common Wallet strictly without creating a third balance system.
+ */
+export function computeCollectionOverview(
+  members: TripMember[],
+  contributions: Contribution[]
+): CollectionOverview {
+  const memberNameMap = new Map(members.map((m) => [m.id, m.name]));
+  const collectorMap = new Map<string, CollectorSummary>();
+
+  const totalTargetPaise = members.reduce(
+    (sum, m) => sum + Math.round(m.targetContributionPaise || 0),
+    0
+  );
+
+  let totalCollectedPaise = 0;
+  let totalDepositedPaise = 0;
+  let totalPendingPaise = 0;
+
+  for (const c of contributions) {
+    if (c.status === "cancelled" || c.depositStatus === "reversed") continue;
+
+    const amt = Math.round(c.amountPaise);
+    const deposited = getDepositedContributionPaise(c);
+
+    if (c.status === "pending" && c.depositStatus !== "received" && deposited === 0) {
+      totalPendingPaise += amt;
+      continue;
+    }
+
+    totalCollectedPaise += amt;
+    totalDepositedPaise += deposited;
+
+    const collectorId = c.recipientMemberId || c.memberId;
+    const existing = collectorMap.get(collectorId) || {
+      collectorMemberId: collectorId,
+      collectorName: memberNameMap.get(collectorId) || "Collector",
+      receivedPaise: 0,
+      depositedPaise: 0,
+      awaitingDepositPaise: 0,
+      transactionCount: 0,
+    };
+
+    existing.receivedPaise += amt;
+    existing.depositedPaise += deposited;
+    existing.awaitingDepositPaise += Math.max(0, amt - deposited);
+    existing.transactionCount += 1;
+    collectorMap.set(collectorId, existing);
+  }
+
+  const totalReceivedAwaitingDepositPaise = Math.max(0, totalCollectedPaise - totalDepositedPaise);
+  const remainingToCollectPaise = Math.max(0, totalTargetPaise - totalCollectedPaise);
+
+  const collectors = Array.from(collectorMap.values()).sort(
+    (a, b) => b.receivedPaise - a.receivedPaise || a.collectorName.localeCompare(b.collectorName)
+  );
+
+  return {
+    totalTargetPaise,
+    totalCollectedPaise,
+    totalReceivedAwaitingDepositPaise,
+    totalDepositedPaise,
+    totalPendingPaise,
+    remainingToCollectPaise,
+    collectors,
   };
 }
 

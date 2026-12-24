@@ -77,10 +77,28 @@ function AuthContent() {
   const [showSetupGuide, setShowSetupGuide] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
 
+  const nextParam = searchParams.get("next");
+  const getSafeRedirectTarget = () => {
+    if (nextParam && nextParam.startsWith("/")) return nextParam;
+    if (typeof window !== "undefined") {
+      try {
+        const pendingInvite = sessionStorage.getItem("tripmate-pending-invite");
+        if (pendingInvite) {
+          sessionStorage.removeItem("tripmate-pending-invite");
+          return `/join/${encodeURIComponent(pendingInvite)}`;
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }
+    return "/trips";
+  };
+
   useEffect(() => {
     if (ready && profile) {
-      router.replace("/trips");
+      router.replace(getSafeRedirectTarget());
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, profile, router]);
 
   const handleGoogleLogin = async () => {
@@ -93,7 +111,7 @@ function AuthContent() {
       try {
         const signedIn = await signInWithFirebaseGoogle();
         if (signedIn) {
-          router.replace("/trips");
+          router.replace(getSafeRedirectTarget());
         }
       } catch (err: unknown) {
         const code = (err as { code?: string })?.code;
@@ -123,7 +141,7 @@ function AuthContent() {
         const { error } = await supabase.auth.signInWithOAuth({
           provider: "google",
           options: {
-            redirectTo: `${window.location.origin}/auth/callback?next=/trips`,
+            redirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(getSafeRedirectTarget())}`,
           },
         });
         if (error) setErrorMsg(error.message);

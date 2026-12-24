@@ -8,6 +8,13 @@ export type MemberRole = "admin" | "member";
 
 export type ContributionStatus = "confirmed" | "pending" | "cancelled";
 
+export type DepositStatus =
+  | "pending"
+  | "received"
+  | "partially_deposited"
+  | "deposited"
+  | "reversed";
+
 export type PaymentMethod = "upi" | "bank_transfer" | "cash" | "card" | "other";
 
 export type PaymentSource = "shared_wallet" | "personal" | "multiple_payers";
@@ -65,6 +72,7 @@ export interface Trip {
   budgetPaise?: number;
   coverImage?: string;
   inviteCode: string; // 6-char uppercase code
+  inviteToken?: string; // secure random share link token
   status: TripStatus;
   createdBy: string;
   walletManagerMemberId: string;
@@ -91,8 +99,12 @@ export interface TripMember {
 export interface Contribution {
   id: string;
   tripId: string;
-  memberId: string;
+  memberId: string; // Contributor who gave the money
+  recipientMemberId?: string; // Collector who physically received the money (defaults to wallet manager or self)
+  recordedByMemberId?: string; // Person who entered the record
   amountPaise: number;
+  depositedAmountPaise?: number; // Portion actually deposited into the common wallet (supports partial deposits)
+  depositStatus?: DepositStatus;
   status: ContributionStatus;
   isAdditional?: boolean;
   paymentMethod: PaymentMethod;
@@ -100,9 +112,31 @@ export interface Contribution {
   note?: string;
   proofUrl?: string;
   contributedAt: string;
+  receivedAt?: string;
+  reversedAt?: string;
+  reversalReason?: string;
   createdBy: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface CollectorSummary {
+  collectorMemberId: string;
+  collectorName: string;
+  receivedPaise: number;
+  depositedPaise: number;
+  awaitingDepositPaise: number;
+  transactionCount: number;
+}
+
+export interface CollectionOverview {
+  totalTargetPaise: number;
+  totalCollectedPaise: number; // received + deposited (non-pending, non-reversed)
+  totalReceivedAwaitingDepositPaise: number;
+  totalDepositedPaise: number;
+  totalPendingPaise: number;
+  remainingToCollectPaise: number;
+  collectors: CollectorSummary[];
 }
 
 export interface WalletTransaction {

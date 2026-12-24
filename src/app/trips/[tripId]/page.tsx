@@ -44,12 +44,14 @@ import { ReceiptScannerTab } from "@/components/trip/ReceiptScannerTab";
 import { AnalyticsReportsTab } from "@/components/trip/AnalyticsReportsTab";
 import { useTripMate } from "@/components/providers/TripMateStore";
 import {
+  computeCollectionOverview,
   computeMemberBalances,
   computeWalletSummary,
+  getDepositedContributionPaise,
   scopeTripData,
   simplifyDebts,
 } from "@/lib/finance/ledger";
-import { formatMoney, toPaise } from "@/lib/finance/money";
+import { formatMoney, fromPaise, toPaise } from "@/lib/finance/money";
 import {
   CATEGORY_META,
   formatDateFull,
@@ -59,7 +61,7 @@ import {
   PAYMENT_SOURCE_LABELS,
   SPLIT_METHOD_LABELS,
 } from "@/lib/utils";
-import type { CurrencyCode, PaymentMethod, SimplifiedDebt } from "@/lib/types";
+import type { Contribution, CurrencyCode, PaymentMethod, SimplifiedDebt } from "@/lib/types";
 
 type WorkspaceTab =
   | "overview"
@@ -110,6 +112,9 @@ export default function TripWorkspacePage() {
     confirmContribution,
     addWalletTransaction,
     transferWalletHolder,
+    depositContributionToWallet,
+    reverseContribution,
+    ensureTripInviteToken,
     deleteExpense,
     addMember,
     removeMember,
@@ -141,6 +146,20 @@ export default function TripWorkspacePage() {
   const [showTransferHolder, setShowTransferHolder] = useState(false);
   const [nextHolderId, setNextHolderId] = useState("");
   const [holderNote, setHolderNote] = useState("");
+
+  // Contribution Collection filters & modals
+  const [contribFilter, setContribFilter] = useState<
+    "all" | "received" | "partially_deposited" | "deposited" | "pending" | "reversed"
+  >("all");
+  const [depositTarget, setDepositTarget] = useState<Contribution | null>(null);
+  const [depositAmount, setDepositAmount] = useState("");
+  const [depositNote, setDepositNote] = useState("");
+  const [reverseTarget, setReverseTarget] = useState<Contribution | null>(null);
+  const [reverseReason, setReverseReason] = useState("");
+
+  // Share Invitation Link modal
+  const [showShareModal, setShowShareModal] = useState(false);
+  const [shareUrl, setShareUrl] = useState("");
 
   // Filters for expenses tab
   const [searchQuery, setSearchQuery] = useState("");
@@ -211,6 +230,30 @@ export default function TripWorkspacePage() {
 
   const simplifiedDebts = useMemo(() => simplifyDebts(memberBalances), [memberBalances]);
 
+  const collectionOverview = useMemo(
+    () => computeCollectionOverview(tMembers, tContribs),
+    [tMembers, tContribs]
+  );
+
+  const filteredContribs = useMemo(() => {
+    if (contribFilter === "all") return tContribs;
+    return tContribs.filter((c) => {
+      const deposited = getDepositedContributionPaise(c);
+      const effectiveStatus =
+        c.depositStatus ||
+        (c.status === "cancelled"
+          ? "reversed"
+          : c.status === "pending"
+          ? "pending"
+          : deposited >= c.amountPaise
+          ? "deposited"
+          : deposited > 0
+          ? "partially_deposited"
+          : "received");
+      return effectiveStatus === contribFilter;
+    });
+  }, [tContribs, contribFilter]);
+
   const totalTripSpend = useMemo(
     () => tExpenses.reduce((s, e) => s + e.amountPaise, 0),
     [tExpenses]
@@ -276,17 +319,11 @@ export default function TripWorkspacePage() {
     setTimeout(() => setCopiedInvite(false), 2000);
   };
 
-  const handleShareInvite = () => {
-    const shareText = `Join "${trip.name}" on Trip Expense Manager! Use invite code: ${trip.inviteCode}`;
-    if (typeof navigator !== "undefined" && navigator.share) {
-      navigator.share({ title: trip.name, text: shareText }).catch(() => {
-        navigator.clipboard.writeText(shareText);
-        pushToast("Invite message copied", "success");
-      });
-    } else {
-      navigator.clipboard.writeText(shareText);
-      pushToast("Invite message copied", "success");
-    }
+  const handleShareInvite = async () => {
+    const token = await ensureTripInviteToken(trip.id);
+    const origin = typeof window !== "undefined" ? window.location.origin : "";
+    setShareUrl(`${origin}/join/${token || trip.inviteCode}`);
+    setShowShareModal(true);
   };
 
   const handleWalletAdjSubmit = async (e: React.FormEvent) => {
@@ -955,48 +992,216 @@ export default function TripWorkspacePage() {
                 </div>
               </div>
 
-              {/* Contributions History (with Confirm action for pending) */}
-              <div className="glass-panel rounded-3xl p-5 space-y-3">
-                <h3 className="font-display text-base font-bold" style={{ color: "var(--text)" }}>
-                  Contributions ({tContribs.length})
-                </h3>
-                <div className="divide-y" style={{ borderColor: "var(--border)" }}>
-                  {tContribs.map((c) => (
-                    <div key={c.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                      <div>
-                        <div className="text-sm font-semibold" style={{ color: "var(--text)" }}>
-                          {memberMap.get(c.memberId)?.name || "Member"}{" "}
-                          <span className="text-xs font-normal" style={{ color: "var(--text-muted)" }}>
-                            via {PAYMENT_METHOD_LABELS[c.paymentMethod]}
+              {/* Collection Overview — Collector Accountability */}
+              <div className="glass-panel rounded-3xl p-5 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-display text-base font-bold" style={{ color: "var(--text)" }}>
+                      Collection Overview (Who Received What)
+                    </h3>
+                    <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+                      Tracks money handed to collectors before it is deposited into the Common Wallet.
+                    </p>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div className="rounded-2xl p-3" style={{ background: "var(--surface-muted)" }}>
+                    <div className="text-[10px] font-semibold uppercase" style={{ color: "var(--text-muted)" }}>
+                      Total Collected
+                    </div>
+                    <div className="text-base font-bold tabular-nums" style={{ color: "var(--text)" }}>
+                      {formatMoney(collectionOverview.totalCollectedPaise, trip.currency)}
+                    </div>
+                  </div>
+                  <div className="rounded-2xl p-3" style={{ background: "var(--accent-soft)" }}>
+                    <div className="text-[10px] font-semibold uppercase" style={{ color: "var(--accent-text)" }}>
+                      Deposited in Pool
+                    </div>
+                    <div className="text-base font-bold tabular-nums" style={{ color: "var(--accent)" }}>
+                      {formatMoney(collectionOverview.totalDepositedPaise, trip.currency)}
+                    </div>
+                  </div>
+                  <div className="rounded-2xl p-3" style={{ background: "var(--amber-soft)" }}>
+                    <div className="text-[10px] font-semibold uppercase" style={{ color: "var(--amber)" }}>
+                      Awaiting Deposit
+                    </div>
+                    <div className="text-base font-bold tabular-nums" style={{ color: "var(--amber)" }}>
+                      {formatMoney(collectionOverview.totalReceivedAwaitingDepositPaise, trip.currency)}
+                    </div>
+                  </div>
+                  <div className="rounded-2xl p-3" style={{ background: "var(--surface-muted)" }}>
+                    <div className="text-[10px] font-semibold uppercase" style={{ color: "var(--text-muted)" }}>
+                      Remaining Target
+                    </div>
+                    <div className="text-base font-bold tabular-nums" style={{ color: "var(--text)" }}>
+                      {formatMoney(collectionOverview.remainingToCollectPaise, trip.currency)}
+                    </div>
+                  </div>
+                </div>
+
+                {collectionOverview.collectors.length > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {collectionOverview.collectors.map((col) => (
+                      <div
+                        key={col.collectorMemberId}
+                        className="rounded-2xl p-3.5 space-y-1.5"
+                        style={{ background: "var(--surface-muted)", border: "1px solid var(--border)" }}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-sm" style={{ color: "var(--text)" }}>
+                            {col.collectorName}
+                          </span>
+                          <span className="text-[10px] font-semibold" style={{ color: "var(--text-muted)" }}>
+                            {col.transactionCount} txn{col.transactionCount === 1 ? "" : "s"}
                           </span>
                         </div>
-                        <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>
-                          {formatDateFull(c.contributedAt)} {c.reference ? `· ${c.reference}` : ""} {c.note ? `· ${c.note}` : ""}
+                        <div className="flex justify-between text-xs">
+                          <span style={{ color: "var(--text-muted)" }}>Received</span>
+                          <strong className="tabular-nums">{formatMoney(col.receivedPaise, trip.currency)}</strong>
                         </div>
-                      </div>
-                      <div className="flex items-center gap-2.5">
-                        <span className="font-bold text-sm tabular-nums" style={{ color: "var(--text)" }}>
-                          {formatMoney(c.amountPaise, trip.currency)}
-                        </span>
-                        {c.status === "pending" ? (
-                          <button
-                            type="button"
-                            onClick={() => confirmContribution(c.id)}
-                            className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-400"
-                          >
-                            Confirm
-                          </button>
-                        ) : (
-                          <span
-                            className="rounded-full px-2.5 py-0.5 text-[11px] font-bold"
-                            style={{ background: "var(--accent-soft)", color: "var(--accent-text)" }}
-                          >
-                            Confirmed
-                          </span>
+                        <div className="flex justify-between text-xs">
+                          <span style={{ color: "var(--text-muted)" }}>Deposited to Pool</span>
+                          <strong className="tabular-nums text-emerald-600 dark:text-emerald-400">
+                            {formatMoney(col.depositedPaise, trip.currency)}
+                          </strong>
+                        </div>
+                        {col.awaitingDepositPaise > 0 && (
+                          <div className="flex justify-between text-xs">
+                            <span style={{ color: "var(--amber)" }}>Awaiting Deposit</span>
+                            <strong className="tabular-nums" style={{ color: "var(--amber)" }}>
+                              {formatMoney(col.awaitingDepositPaise, trip.currency)}
+                            </strong>
+                          </div>
                         )}
                       </div>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Contributions History (with Filters, Partial Deposit & Reversal) */}
+              <div className="glass-panel rounded-3xl p-5 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <h3 className="font-display text-base font-bold" style={{ color: "var(--text)" }}>
+                    Contributions ({filteredContribs.length}/{tContribs.length})
+                  </h3>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        { id: "all", label: "All" },
+                        { id: "received", label: "Awaiting Deposit" },
+                        { id: "partially_deposited", label: "Partial" },
+                        { id: "deposited", label: "Deposited" },
+                        { id: "pending", label: "Pending" },
+                        { id: "reversed", label: "Reversed" },
+                      ] as const
+                    ).map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setContribFilter(f.id)}
+                        className="rounded-full px-2.5 py-1 text-[11px] font-semibold transition-all"
+                        style={{
+                          background: contribFilter === f.id ? "var(--accent)" : "var(--surface-muted)",
+                          color: contribFilter === f.id ? "#ffffff" : "var(--text-secondary)",
+                        }}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="divide-y" style={{ borderColor: "var(--border)" }}>
+                  {filteredContribs.map((c) => {
+                    const deposited = getDepositedContributionPaise(c);
+                    const remainingToDeposit = Math.max(0, c.amountPaise - deposited);
+                    const collectorName = memberMap.get(c.recipientMemberId || c.memberId)?.name || "Collector";
+                    const isReversed = c.depositStatus === "reversed" || c.status === "cancelled";
+                    const isSelf = !c.recipientMemberId || c.recipientMemberId === c.memberId;
+
+                    return (
+                      <div key={c.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                        <div>
+                          <div className="text-sm font-semibold" style={{ color: isReversed ? "var(--text-muted)" : "var(--text)" }}>
+                            {memberMap.get(c.memberId)?.name || "Member"}{" "}
+                            <span className="text-xs font-normal" style={{ color: "var(--text-muted)" }}>
+                              {isSelf ? "(Self)" : `→ received by ${collectorName}`} · via {PAYMENT_METHOD_LABELS[c.paymentMethod]}
+                            </span>
+                          </div>
+                          <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+                            {formatDateFull(c.contributedAt)}
+                            {c.reference ? ` · ${c.reference}` : ""}
+                            {c.note ? ` · ${c.note}` : ""}
+                            {!isReversed && remainingToDeposit > 0 && deposited > 0
+                              ? ` · Deposited ${formatMoney(deposited, trip.currency)}, awaiting ${formatMoney(remainingToDeposit, trip.currency)}`
+                              : ""}
+                            {isReversed && c.reversalReason ? ` · Reversed: ${c.reversalReason}` : ""}
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`font-bold text-sm tabular-nums ${isReversed ? "line-through opacity-50" : ""}`}
+                            style={{ color: "var(--text)" }}
+                          >
+                            {formatMoney(c.amountPaise, trip.currency)}
+                          </span>
+                          {isReversed ? (
+                            <span className="rounded-full bg-rose-500/15 px-2.5 py-0.5 text-[11px] font-bold text-rose-600 dark:text-rose-400">
+                              Reversed
+                            </span>
+                          ) : remainingToDeposit > 0 ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDepositTarget(c);
+                                  setDepositAmount(String(fromPaise(remainingToDeposit)));
+                                  setDepositNote("");
+                                }}
+                                className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-500"
+                              >
+                                Deposit to Pool
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setReverseTarget(c);
+                                  setReverseReason("");
+                                }}
+                                className="rounded-lg px-2 py-1 text-[11px] font-semibold text-rose-500 hover:bg-rose-500/10"
+                              >
+                                Reverse
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <span
+                                className="rounded-full px-2.5 py-0.5 text-[11px] font-bold"
+                                style={{ background: "var(--accent-soft)", color: "var(--accent-text)" }}
+                              >
+                                Deposited
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setReverseTarget(c);
+                                  setReverseReason("");
+                                }}
+                                className="rounded-lg px-2 py-1 text-[11px] font-semibold text-rose-500 hover:bg-rose-500/10"
+                              >
+                                Reverse
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {filteredContribs.length === 0 && (
+                    <p className="py-6 text-center text-xs" style={{ color: "var(--text-muted)" }}>
+                      No contributions match this filter.
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -1923,6 +2128,185 @@ export default function TripWorkspacePage() {
             Confirm Custody Transfer
           </button>
         </form>
+      </Modal>
+
+      {/* Partial / Full Deposit into Common Wallet Modal */}
+      <Modal
+        open={Boolean(depositTarget)}
+        onClose={() => setDepositTarget(null)}
+        title="Deposit Collected Money into Common Wallet"
+        subtitle={
+          depositTarget
+            ? `From ${memberMap.get(depositTarget.memberId)?.name || "Member"} (via ${memberMap.get(depositTarget.recipientMemberId || depositTarget.memberId)?.name || "Collector"})`
+            : ""
+        }
+        maxWidth="max-w-md"
+      >
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!depositTarget) return;
+            const paise = toPaise(depositAmount);
+            if (paise <= 0) return;
+            await depositContributionToWallet(depositTarget.id, paise, depositNote);
+            setDepositTarget(null);
+            setDepositAmount("");
+            setDepositNote("");
+          }}
+          className="space-y-4"
+        >
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold" style={{ color: "var(--text-secondary)" }}>
+              Amount to Deposit Now ({trip.currency}) — Partial deposits supported
+            </label>
+            <input
+              type="number"
+              required
+              min="0.01"
+              step="0.01"
+              value={depositAmount}
+              onChange={(e) => setDepositAmount(e.target.value)}
+              className="w-full rounded-xl px-3.5 py-2.5 text-sm font-bold tabular-nums outline-none min-h-[44px]"
+              style={{ background: "var(--surface-muted)", border: "1px solid var(--border)", color: "var(--text)" }}
+            />
+          </div>
+          <input
+            type="text"
+            value={depositNote}
+            onChange={(e) => setDepositNote(e.target.value)}
+            placeholder="Deposit note / UPI reference (optional)"
+            className="w-full rounded-xl px-3.5 py-2.5 text-sm outline-none min-h-[44px]"
+            style={{ background: "var(--surface-muted)", border: "1px solid var(--border)", color: "var(--text)" }}
+          />
+          <button
+            type="submit"
+            className="w-full rounded-xl py-3 text-sm font-bold text-white min-h-[46px]"
+            style={{ background: "linear-gradient(135deg, #059669 0%, #0e7490 100%)" }}
+          >
+            Confirm Deposit to Common Wallet
+          </button>
+        </form>
+      </Modal>
+
+      {/* Auditable Contribution Reversal Modal */}
+      <Modal
+        open={Boolean(reverseTarget)}
+        onClose={() => setReverseTarget(null)}
+        title="Reverse Contribution Record"
+        subtitle="Preserves full financial audit history instead of silently deleting."
+        maxWidth="max-w-md"
+      >
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!reverseTarget) return;
+            await reverseContribution(reverseTarget.id, reverseReason);
+            setReverseTarget(null);
+            setReverseReason("");
+          }}
+          className="space-y-4"
+        >
+          <input
+            type="text"
+            required
+            value={reverseReason}
+            onChange={(e) => setReverseReason(e.target.value)}
+            placeholder="Reason for reversal (e.g. duplicate cash entry)"
+            className="w-full rounded-xl px-3.5 py-2.5 text-sm outline-none min-h-[44px]"
+            style={{ background: "var(--surface-muted)", border: "1px solid var(--border)", color: "var(--text)" }}
+          />
+          <button
+            type="submit"
+            className="w-full rounded-xl bg-rose-600 py-3 text-sm font-bold text-white hover:bg-rose-500 min-h-[46px]"
+          >
+            Confirm Audited Reversal
+          </button>
+        </form>
+      </Modal>
+
+      {/* Premium Share Invitation Link Modal */}
+      <Modal
+        open={showShareModal}
+        onClose={() => setShowShareModal(false)}
+        title={`Invite Friends to ${trip.name}`}
+        subtitle={`Share the link below or code ${trip.inviteCode}. No private financial balances are shown on the invite page.`}
+        maxWidth="max-w-md"
+      >
+        <div className="space-y-4">
+          <div
+            className="flex items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 font-mono text-xs"
+            style={{ background: "var(--surface-muted)", border: "1px solid var(--border)", color: "var(--text)" }}
+          >
+            <span className="truncate">{shareUrl}</span>
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard.writeText(shareUrl);
+                pushToast("Invitation link copied!", "success");
+              }}
+              className="shrink-0 rounded-lg p-1.5 hover:bg-black/5 dark:hover:bg-white/10"
+              aria-label="Copy invite link"
+            >
+              <Copy className="h-4 w-4 text-emerald-500" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <a
+              href={`https://wa.me/?text=${encodeURIComponent(`You're invited to join "${trip.name}" on TripMate! Open: ${shareUrl} (or enter code ${trip.inviteCode})`)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center justify-center gap-2 rounded-xl bg-emerald-600 py-2.5 text-xs font-bold text-white hover:bg-emerald-500 min-h-[42px]"
+            >
+              WhatsApp
+            </a>
+            <a
+              href={`sms:?body=${encodeURIComponent(`Join "${trip.name}" on TripMate: ${shareUrl} (code ${trip.inviteCode})`)}`}
+              className="glass-panel flex items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-bold min-h-[42px]"
+              style={{ color: "var(--text)" }}
+            >
+              SMS
+            </a>
+            <a
+              href={`mailto:?subject=${encodeURIComponent(`Join ${trip.name} on TripMate`)}&body=${encodeURIComponent(`Hi! Join our trip "${trip.name}" (${trip.destination}) on TripMate:\n${shareUrl}\n\nOr use code: ${trip.inviteCode}`)}`}
+              className="glass-panel flex items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-bold min-h-[42px]"
+              style={{ color: "var(--text)" }}
+            >
+              Email
+            </a>
+            <button
+              type="button"
+              onClick={() => {
+                if (typeof navigator !== "undefined" && navigator.share) {
+                  navigator.share({
+                    title: `Join ${trip.name}`,
+                    text: `Join "${trip.name}" on TripMate!`,
+                    url: shareUrl,
+                  }).catch(() => undefined);
+                } else {
+                  navigator.clipboard.writeText(shareUrl);
+                  pushToast("Invitation link copied!", "success");
+                }
+              }}
+              className="glass-panel flex items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-bold min-h-[42px]"
+              style={{ color: "var(--accent)" }}
+            >
+              Share Sheet
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={async () => {
+              const newToken = await ensureTripInviteToken(trip.id, true);
+              setShareUrl(`${window.location.origin}/join/${newToken}`);
+            }}
+            className="w-full text-center text-xs font-semibold hover:underline pt-1"
+            style={{ color: "var(--text-muted)" }}
+          >
+            Regenerate secure invitation link (invalidates old link)
+          </button>
+        </div>
       </Modal>
     </div>
   );
