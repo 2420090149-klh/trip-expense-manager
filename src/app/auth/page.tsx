@@ -55,7 +55,15 @@ function GoogleIcon() {
 function AuthContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { ready, profile, supabaseConfigured, enterDemoWorkspace, pushToast } = useTripMate();
+  const {
+    ready,
+    profile,
+    firebaseConfigured,
+    supabaseConfigured,
+    signInWithFirebaseGoogle,
+    enterDemoWorkspace,
+    pushToast,
+  } = useTripMate();
 
   const [mode, setMode] = useState<AuthMode>("login");
   const [fullName, setFullName] = useState("");
@@ -83,30 +91,48 @@ function AuthContent() {
   const handleGoogleLogin = async () => {
     setErrorMsg(null);
     setInfoMsg(null);
-    if (!supabaseConfigured) {
-      setShowSetupGuide(true);
-      setErrorMsg(
-        "Google OAuth requires live Supabase credentials in .env.local. Review the setup guide or explore the Local Demo Workspace below."
-      );
+
+    // 1. Primary: Firebase Authentication for Google Sign-In
+    if (firebaseConfigured) {
+      setLoading(true);
+      try {
+        const signedIn = await signInWithFirebaseGoogle();
+        if (signedIn) {
+          router.replace("/trips");
+        }
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : "Firebase Google Sign-In failed.");
+      } finally {
+        setLoading(false);
+      }
       return;
     }
 
-    setLoading(true);
-    try {
-      const supabase = createClient();
-      if (!supabase) throw new Error("Supabase client unavailable.");
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider: "google",
-        options: {
-          redirectTo: `${window.location.origin}/auth/callback?next=/trips`,
-        },
-      });
-      if (error) setErrorMsg(error.message);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Google Sign-In failed.");
-    } finally {
-      setLoading(false);
+    // 2. Fallback: Supabase Google OAuth if configured
+    if (supabaseConfigured) {
+      setLoading(true);
+      try {
+        const supabase = createClient();
+        if (!supabase) throw new Error("Supabase client unavailable.");
+        const { error } = await supabase.auth.signInWithOAuth({
+          provider: "google",
+          options: {
+            redirectTo: `${window.location.origin}/auth/callback?next=/trips`,
+          },
+        });
+        if (error) setErrorMsg(error.message);
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : "Google Sign-In failed.");
+      } finally {
+        setLoading(false);
+      }
+      return;
     }
+
+    setShowSetupGuide(true);
+    setErrorMsg(
+      "Firebase Google Sign-In requires NEXT_PUBLIC_FIREBASE_* credentials in .env.local. Review the setup guide or explore the Local Demo Workspace below."
+    );
   };
 
   const handleEmailAuth = async (e: React.FormEvent) => {
@@ -275,15 +301,16 @@ function AuthContent() {
             </p>
           </div>
 
-          {!supabaseConfigured && (
+          {!firebaseConfigured && !supabaseConfigured && (
             <div
               className="mb-5 flex items-start gap-3 rounded-2xl p-3.5 text-xs leading-relaxed"
               style={{ background: "var(--amber-soft)", color: "var(--text)", border: "1px solid var(--border)" }}
             >
               <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500 mt-0.5" />
               <div>
-                <span className="font-bold">Supabase OAuth Not Yet Configured.</span> Add live keys in{" "}
-                <code className="font-mono text-[11px] font-semibold">.env.local</code> for Google & Email auth, or launch the{" "}
+                <span className="font-bold">Firebase Google Sign-In Not Yet Configured.</span> Add{" "}
+                <code className="font-mono text-[11px] font-semibold">NEXT_PUBLIC_FIREBASE_*</code> keys in{" "}
+                <code className="font-mono text-[11px] font-semibold">.env.local</code> to enable Google login, or launch the{" "}
                 <button
                   type="button"
                   onClick={handleEnterDemo}
@@ -524,42 +551,64 @@ function AuthContent() {
 
         <div className="flex items-center justify-center gap-2 text-[11px]" style={{ color: "var(--text-muted)" }}>
           <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
-          <span>Protected by Supabase Auth & PostgreSQL Row Level Security</span>
+          <span>Protected by Firebase Authentication &amp; Supabase Row Level Security</span>
         </div>
       </div>
 
-      {/* OAuth & Supabase Setup Guide Modal */}
+      {/* Firebase & Supabase Auth Setup Guide Modal */}
       <Modal
         open={showSetupGuide}
         onClose={() => setShowSetupGuide(false)}
-        title="Supabase & Google OAuth Setup Guide"
-        subtitle="Configure live authentication in under 3 minutes on the free tier."
+        title="Firebase Google Auth Setup Guide"
+        subtitle="Enable Google Sign-In in under 3 minutes on the free Firebase Spark tier."
       >
         <div className="space-y-4 text-xs sm:text-sm leading-relaxed" style={{ color: "var(--text-secondary)" }}>
-          <div className="rounded-2xl p-3.5" style={{ background: "var(--surface-muted)", border: "1px solid var(--border)" }}>
-            <div className="font-bold mb-1" style={{ color: "var(--text)" }}>Current Status</div>
+          <div className="rounded-2xl p-3.5 space-y-1.5" style={{ background: "var(--surface-muted)", border: "1px solid var(--border)" }}>
+            <div className="font-bold" style={{ color: "var(--text)" }}>Current Status</div>
+            <div className="flex items-center gap-2">
+              <span
+                className="h-2.5 w-2.5 rounded-full"
+                style={{ background: firebaseConfigured ? "#10b981" : "#f59e0b" }}
+              />
+              <span>
+                Firebase Google Auth:{" "}
+                <strong>{firebaseConfigured ? "Configured & Active" : "Not configured yet"}</strong>
+              </span>
+            </div>
             <div className="flex items-center gap-2">
               <span
                 className="h-2.5 w-2.5 rounded-full"
                 style={{ background: supabaseConfigured ? "#10b981" : "#f59e0b" }}
               />
               <span>
-                {supabaseConfigured
-                  ? "Supabase environment variables detected."
-                  : "Not configured yet — running in Local IndexedDB / Demo mode."}
+                Supabase (Email / DB):{" "}
+                <strong>{supabaseConfigured ? "Configured" : "Not configured (Local IndexedDB active)"}</strong>
               </span>
             </div>
           </div>
 
-          <ol className="list-decimal list-inside space-y-2.5">
-            <li>Create a free project at <strong>supabase.com</strong> and copy your Project URL & Anon Key.</li>
-            <li>Run <code className="font-mono text-xs px-1.5 py-0.5 rounded bg-black/5 dark:bg-white/10">supabase/migrations/001_initial_schema.sql</code> in the Supabase SQL Editor.</li>
-            <li>Create a <strong>.env.local</strong> file from <code className="font-mono text-xs">.env.example</code> with your public URL & anon key.</li>
-            <li>In Google Cloud Console, add your Supabase OAuth callback: <code className="font-mono text-[11px] break-all">https://YOUR_PROJECT_REF.supabase.co/auth/v1/callback</code>.</li>
-            <li>In Supabase → Authentication → Providers → Google, paste the Client ID & Secret (never expose secrets in frontend env).</li>
-            <li>Add this Redirect URL in Supabase → URL Configuration:</li>
+          <ol className="list-decimal list-inside space-y-2">
+            <li>Open <strong>console.firebase.google.com</strong> and create or select a project.</li>
+            <li>Go to <strong>Authentication → Sign-in method → Google</strong> and enable it.</li>
+            <li>Add your deployed domain (e.g. your Vercel domain) under <strong>Authentication → Settings → Authorized domains</strong>.</li>
+            <li>In <strong>Project Settings → General → Your apps</strong>, register a Web app and copy the config values into <strong>.env.local</strong> (and Vercel Env Vars):</li>
           </ol>
 
+          <pre
+            className="rounded-xl p-3 font-mono text-[11px] overflow-x-auto leading-relaxed"
+            style={{ background: "var(--surface-muted)", border: "1px solid var(--border)", color: "var(--text)" }}
+          >
+{`NEXT_PUBLIC_FIREBASE_API_KEY=...
+NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=...firebaseapp.com
+NEXT_PUBLIC_FIREBASE_PROJECT_ID=...
+NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET=...appspot.com
+NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID=...
+NEXT_PUBLIC_FIREBASE_APP_ID=...`}
+          </pre>
+
+          <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+            If using Supabase Google OAuth instead, use this redirect URL:
+          </div>
           <div
             className="flex items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 font-mono text-xs"
             style={{ background: "var(--surface-muted)", border: "1px solid var(--border)", color: "var(--text)" }}

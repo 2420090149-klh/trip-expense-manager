@@ -28,7 +28,22 @@ npm run dev     # Start dev server on http://localhost:3000
 npm run build   # Build production bundle
 ```
 
-## Supabase & Google OAuth Setup (Free Tier)
+## Firebase Authentication (Google Sign-In)
+
+1. Open [Firebase Console](https://console.firebase.google.com) and create or select a project.
+2. Go to **Authentication → Sign-in method → Google** and enable it.
+3. Add your domains (e.g. `localhost` and your Vercel domain) under **Authentication → Settings → Authorized domains**.
+4. Register a Web App under **Project Settings → General → Your apps** and add the config values to `.env.local` (and Vercel Environment Variables):
+   - `NEXT_PUBLIC_FIREBASE_API_KEY`
+   - `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN`
+   - `NEXT_PUBLIC_FIREBASE_PROJECT_ID`
+   - `NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET`
+   - `NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID`
+   - `NEXT_PUBLIC_FIREBASE_APP_ID`
+
+The **Continue with Google** button automatically uses Firebase Authentication (`signInWithPopup` with `signInWithRedirect` fallback for popup-blocked mobile browsers).
+
+## Supabase Setup (Optional — PostgreSQL Sync / Email Auth)
 
 1. Create a free project on [Supabase](https://supabase.com).
 2. Open **SQL Editor** and execute `supabase/migrations/001_initial_schema.sql`.
@@ -36,7 +51,7 @@ npm run build   # Build production bundle
    - `NEXT_PUBLIC_SUPABASE_URL`
    - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
    - `NEXT_PUBLIC_APP_URL`
-4. **Google Cloud Console**:
+4. **Google Cloud Console (only if using Supabase OAuth instead of Firebase)**:
    - Create OAuth 2.0 Web Client credentials.
    - Add Authorized Redirect URI:
      `https://<YOUR-PROJECT-REF>.supabase.co/auth/v1/callback`

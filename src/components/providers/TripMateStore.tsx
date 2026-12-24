@@ -4,6 +4,13 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import { getLocalDB } from "@/lib/db/dexie";
 import { buildDemoSeedData, DEMO_USER_ID } from "@/lib/finance/demo-data";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
+import { onAuthStateChanged } from "firebase/auth";
+import {
+  getFirebaseAuth,
+  isFirebaseConfigured,
+  signInWithGoogleFirebase,
+  signOutFirebase,
+} from "@/lib/firebase/config";
 import type {
   ActivityLog,
   AppNotification,
@@ -31,6 +38,7 @@ interface ToastMessage {
 
 interface TripMateContextValue {
   ready: boolean;
+  firebaseConfigured: boolean;
   supabaseConfigured: boolean;
   isOnline: boolean;
   isSyncing: boolean;
@@ -52,6 +60,7 @@ interface TripMateContextValue {
   pushToast: (title: string, type?: ToastMessage["type"]) => void;
 
   // Auth / Profile
+  signInWithFirebaseGoogle: () => Promise<boolean>;
   enterDemoWorkspace: () => Promise<void>;
   signOut: () => Promise<void>;
   updateProfile: (patch: Partial<Pick<UserProfile, "fullName" | "avatarUrl" | "preferredCurrency" | "themePreference">>) => Promise<void>;
@@ -135,6 +144,7 @@ const TripMateContext = createContext<TripMateContextValue | null>(null);
 
 export function TripMateProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
+  const [firebaseConfigured] = useState(() => isFirebaseConfigured());
   const [supabaseConfigured] = useState(() => isSupabaseConfigured());
   const [isOnline, setIsOnline] = useState(true);
   const [isSyncing, setIsSyncing] = useState(false);
@@ -321,6 +331,31 @@ export function TripMateProvider({ children }: { children: React.ReactNode }) {
     const savedLastSync = localStorage.getItem("tripmate-last-sync");
     if (savedLastSync) setLastSyncedAt(savedLastSync);
 
+    let unsubscribeFirebase: (() => void) | undefined;
+    const fbAuth = getFirebaseAuth();
+    if (fbAuth) {
+      unsubscribeFirebase = onAuthStateChanged(fbAuth, async (fbUser) => {
+        if (fbUser) {
+          const db = getLocalDB();
+          const existing = await db.profiles.get(fbUser.uid);
+          const mapped: UserProfile = {
+            id: fbUser.uid,
+            fullName: existing?.fullName || fbUser.displayName || fbUser.email?.split("@")[0] || "Traveler",
+            email: fbUser.email || existing?.email || "",
+            avatarUrl: fbUser.photoURL || existing?.avatarUrl,
+            preferredCurrency: existing?.preferredCurrency || "INR",
+            themePreference: existing?.themePreference || "system",
+            createdAt: existing?.createdAt || fbUser.metadata?.creationTime || new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+            authProvider: "google",
+          };
+          await db.profiles.put(mapped);
+          localStorage.setItem("tripmate-active-user", mapped.id);
+          setProfile(mapped);
+        }
+      });
+    }
+
     (async () => {
       try {
         await refreshSupabaseSession();
@@ -335,6 +370,7 @@ export function TripMateProvider({ children }: { children: React.ReactNode }) {
     return () => {
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
+      if (unsubscribeFirebase) unsubscribeFirebase();
     };
   }, [loadAllFromDexie, pushToast, refreshSupabaseSession]);
 
@@ -406,7 +442,31 @@ export function TripMateProvider({ children }: { children: React.ReactNode }) {
     await loadDemoTrips();
   }, [loadDemoTrips]);
 
+  const signInWithFirebaseGoogle = useCallback(async (): Promise<boolean> => {
+    const fbUser = await signInWithGoogleFirebase();
+    if (!fbUser) return false;
+    const db = getLocalDB();
+    const existing = await db.profiles.get(fbUser.uid);
+    const mapped: UserProfile = {
+      id: fbUser.uid,
+      fullName: existing?.fullName || fbUser.displayName || fbUser.email?.split("@")[0] || "Traveler",
+      email: fbUser.email || existing?.email || "",
+      avatarUrl: fbUser.photoURL || existing?.avatarUrl,
+      preferredCurrency: existing?.preferredCurrency || "INR",
+      themePreference: existing?.themePreference || "system",
+      createdAt: existing?.createdAt || fbUser.metadata?.creationTime || new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      authProvider: "google",
+    };
+    await db.profiles.put(mapped);
+    localStorage.setItem("tripmate-active-user", mapped.id);
+    await loadAllFromDexie();
+    pushToast(`Signed in as ${mapped.fullName}`, "success");
+    return true;
+  }, [loadAllFromDexie, pushToast]);
+
   const signOut = useCallback(async () => {
+    await signOutFirebase().catch(() => undefined);
     const supabase = createClient();
     if (supabase) {
       await supabase.auth.signOut().catch(() => undefined);
@@ -1002,6 +1062,7 @@ export function TripMateProvider({ children }: { children: React.ReactNode }) {
     <TripMateContext.Provider
       value={{
         ready,
+        firebaseConfigured,
         supabaseConfigured,
         isOnline,
         isSyncing,
@@ -1021,6 +1082,7 @@ export function TripMateProvider({ children }: { children: React.ReactNode }) {
         toasts,
         dismissToast,
         pushToast,
+        signInWithFirebaseGoogle,
         enterDemoWorkspace,
         signOut,
         updateProfile,
