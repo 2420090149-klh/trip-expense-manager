@@ -82,10 +82,25 @@ export default function MyTripsPage() {
 
   const unreadCount = useMemo(() => notifications.filter((n) => !n.read).length, [notifications]);
 
+  const myTrips = useMemo(() => {
+    if (!profile) return [];
+    const emailLower = profile.email?.toLowerCase();
+    return trips.filter(
+      (t) =>
+        t.createdBy === profile.id ||
+        members.some(
+          (m) =>
+            m.tripId === t.id &&
+            (m.userId === profile.id ||
+              (emailLower && m.email && m.email.toLowerCase() === emailLower))
+        )
+    );
+  }, [trips, members, profile]);
+
   const filteredTrips = useMemo(() => {
-    if (filter === "all") return trips;
-    return trips.filter((t) => t.status === filter);
-  }, [filter, trips]);
+    if (filter === "all") return myTrips;
+    return myTrips.filter((t) => t.status === filter);
+  }, [filter, myTrips]);
 
   const handleCreateTrip = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -141,7 +156,7 @@ export default function MyTripsPage() {
     );
   }
 
-  const totalPoolBalanceAll = trips.reduce((sum, trip) => {
+  const totalPoolBalanceAll = myTrips.reduce((sum, trip) => {
     const tc = scopeTripData(contributions, trip.id);
     const te = scopeTripData(expenses, trip.id);
     const tw = scopeTripData(walletTransactions, trip.id);
@@ -255,13 +270,13 @@ export default function MyTripsPage() {
         </div>
 
         {/* Summary Strip */}
-        {trips.length > 0 && (
+        {myTrips.length > 0 && (
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             {[
-              { label: "Total Trips", value: `${trips.length}`, icon: Compass, color: "var(--accent)" },
+              { label: "Total Trips", value: `${myTrips.length}`, icon: Compass, color: "var(--accent)" },
               {
                 label: "Active Adventures",
-                value: `${trips.filter((t) => t.status === "active").length}`,
+                value: `${myTrips.filter((t) => t.status === "active").length}`,
                 icon: MapPin,
                 color: "var(--sky)",
               },
@@ -273,7 +288,7 @@ export default function MyTripsPage() {
               },
               {
                 label: "Upcoming Trips",
-                value: `${trips.filter((t) => t.status === "upcoming").length}`,
+                value: `${myTrips.filter((t) => t.status === "upcoming").length}`,
                 icon: Calendar,
                 color: "var(--amber)",
               },
@@ -294,7 +309,7 @@ export default function MyTripsPage() {
         )}
 
         {/* Filter Pills */}
-        {trips.length > 0 && (
+        {myTrips.length > 0 && (
           <div className="flex items-center gap-2 overflow-x-auto pb-1">
             {(["all", "active", "upcoming", "completed"] as const).map((tab) => {
               const active = filter === tab;
@@ -310,7 +325,7 @@ export default function MyTripsPage() {
                     border: active ? "1px solid transparent" : "1px solid var(--border)",
                   }}
                 >
-                  {tab === "all" ? `All Trips (${trips.length})` : `${tab} (${trips.filter((t) => t.status === tab).length})`}
+                  {tab === "all" ? `All Trips (${myTrips.length})` : `${tab} (${myTrips.filter((t) => t.status === tab).length})`}
                 </button>
               );
             })}
@@ -318,7 +333,7 @@ export default function MyTripsPage() {
         )}
 
         {/* Empty State */}
-        {trips.length === 0 ? (
+        {myTrips.length === 0 ? (
           <motion.div
             initial={{ opacity: 0, y: 14 }}
             animate={{ opacity: 1, y: 0 }}

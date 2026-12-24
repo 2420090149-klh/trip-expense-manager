@@ -30,6 +30,7 @@ import {
   CheckCircle2,
   Calendar,
   MapPin,
+  LogOut,
 } from "lucide-react";
 import { BrandMark } from "@/components/ui/BrandMark";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
@@ -90,6 +91,7 @@ export default function TripWorkspacePage() {
   const {
     ready,
     profile,
+    firebaseConfigured,
     supabaseConfigured,
     isOnline,
     isSyncing,
@@ -116,6 +118,7 @@ export default function TripWorkspacePage() {
     updateProfile,
     resetDemoData,
     triggerSyncNow,
+    signOut,
     pushToast,
   } = useTripMate();
 
@@ -423,7 +426,22 @@ export default function TripWorkspacePage() {
           </button>
           <div className="flex items-center justify-between gap-2 px-1">
             <SyncStatusPill compact />
-            <ThemeToggle compact />
+            <div className="flex items-center gap-1.5">
+              <ThemeToggle compact />
+              <button
+                type="button"
+                onClick={async () => {
+                  await signOut();
+                  router.replace("/auth");
+                }}
+                className="glass-panel inline-flex h-10 items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold transition-colors hover:bg-rose-500/10"
+                style={{ color: "var(--coral)" }}
+                title="Sign out"
+                aria-label="Sign out"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
+            </div>
           </div>
         </div>
       </aside>
@@ -455,6 +473,19 @@ export default function TripWorkspacePage() {
           <div className="flex items-center gap-1.5 shrink-0">
             <SyncStatusPill compact />
             <ThemeToggle compact />
+            <button
+              type="button"
+              onClick={async () => {
+                await signOut();
+                router.replace("/auth");
+              }}
+              className="glass-panel inline-flex h-10 w-10 items-center justify-center rounded-xl transition-colors hover:bg-rose-500/10"
+              style={{ color: "var(--coral)" }}
+              title="Sign out"
+              aria-label="Sign out"
+            >
+              <LogOut className="h-4 w-4" />
+            </button>
           </div>
         </header>
 
@@ -1477,6 +1508,16 @@ export default function TripWorkspacePage() {
                     <strong>{lastSyncedAt ? formatDateTime(lastSyncedAt) : "Not synced yet"}</strong>
                   </div>
                   <div className="flex justify-between rounded-xl p-3" style={{ background: "var(--surface-muted)" }}>
+                    <span>Signed In As</span>
+                    <strong className="truncate max-w-[180px]">{profile.email || profile.fullName}</strong>
+                  </div>
+                  <div className="flex justify-between rounded-xl p-3" style={{ background: "var(--surface-muted)" }}>
+                    <span>Firebase Google Auth</span>
+                    <strong className={firebaseConfigured ? "text-emerald-500" : "text-amber-500"}>
+                      {firebaseConfigured ? "Connected" : "Not Configured"}
+                    </strong>
+                  </div>
+                  <div className="flex justify-between rounded-xl p-3" style={{ background: "var(--surface-muted)" }}>
                     <span>Supabase Cloud Auth</span>
                     <strong className={supabaseConfigured ? "text-emerald-500" : "text-amber-500"}>
                       {supabaseConfigured ? "Configured" : "Local IndexedDB Mode"}
@@ -1504,6 +1545,17 @@ export default function TripWorkspacePage() {
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
                     Reset Demo Data
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await signOut();
+                      router.replace("/auth");
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-rose-500/15 px-4 py-2.5 text-xs font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-500/25 min-h-[42px]"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    Sign Out
                   </button>
                 </div>
               </div>

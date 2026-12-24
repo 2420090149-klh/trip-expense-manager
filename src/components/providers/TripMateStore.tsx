@@ -204,7 +204,7 @@ export function TripMateProvider({ children }: { children: React.ReactNode }) {
     ]);
 
     const activeProfId = typeof window !== "undefined" ? localStorage.getItem("tripmate-active-user") : null;
-    const activeProf = activeProfId ? profList.find((p) => p.id === activeProfId) ?? null : profList[0] ?? null;
+    const activeProf = activeProfId ? profList.find((p) => p.id === activeProfId) ?? null : null;
     setProfile(activeProf);
     setTrips(tList.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
     setMembers(mList);
