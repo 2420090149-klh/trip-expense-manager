@@ -1,0 +1,594 @@
+"use client";
+
+import React, { useState, useEffect, Suspense } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { motion } from "motion/react";
+import {
+  Eye,
+  EyeOff,
+  Mail,
+  Lock,
+  User,
+  ArrowRight,
+  ShieldCheck,
+  Sparkles,
+  AlertTriangle,
+  Info,
+  CheckCircle2,
+  Copy,
+  Check,
+  Wallet,
+  WifiOff,
+  Receipt,
+} from "lucide-react";
+import { BrandMark } from "@/components/ui/BrandMark";
+import { ThemeToggle } from "@/components/ui/ThemeToggle";
+import { Modal } from "@/components/ui/Modal";
+import { useTripMate } from "@/components/providers/TripMateStore";
+import { createClient } from "@/lib/supabase/client";
+
+type AuthMode = "login" | "signup" | "magic" | "forgot";
+
+function GoogleIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"
+      />
+    </svg>
+  );
+}
+
+function AuthContent() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const { ready, profile, supabaseConfigured, enterDemoWorkspace, pushToast } = useTripMate();
+
+  const [mode, setMode] = useState<AuthMode>("login");
+  const [fullName, setFullName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [infoMsg, setInfoMsg] = useState<string | null>(null);
+  const [showSetupGuide, setShowSetupGuide] = useState(false);
+  const [copiedUrl, setCopiedUrl] = useState(false);
+
+  useEffect(() => {
+    const err = searchParams.get("error");
+    if (err) setErrorMsg(err);
+  }, [searchParams]);
+
+  useEffect(() => {
+    if (ready && profile) {
+      router.replace("/trips");
+    }
+  }, [ready, profile, router]);
+
+  const handleGoogleLogin = async () => {
+    setErrorMsg(null);
+    setInfoMsg(null);
+    if (!supabaseConfigured) {
+      setShowSetupGuide(true);
+      setErrorMsg(
+        "Google OAuth requires live Supabase credentials in .env.local. Review the setup guide or explore the Local Demo Workspace below."
+      );
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const supabase = createClient();
+      if (!supabase) throw new Error("Supabase client unavailable.");
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: {
+          redirectTo: `${window.location.origin}/auth/callback?next=/trips`,
+        },
+      });
+      if (error) setErrorMsg(error.message);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Google Sign-In failed.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleEmailAuth = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setInfoMsg(null);
+
+    if (!supabaseConfigured) {
+      setErrorMsg(
+        "Supabase credentials are not configured yet. Add NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY to .env.local for live email authentication, or use the Local Demo Workspace."
+      );
+      return;
+    }
+
+    const supabase = createClient();
+    if (!supabase) return;
+
+    setLoading(true);
+    try {
+      if (mode === "login") {
+        const { error } = await supabase.auth.signInWithPassword({ email, password });
+        if (error) throw error;
+        router.replace("/trips");
+      } else if (mode === "signup") {
+        if (password.length < 6) throw new Error("Password must be at least 6 characters.");
+        if (password !== confirmPassword) throw new Error("Passwords do not match.");
+        const { error } = await supabase.auth.signUp({
+          email,
+          password,
+          options: {
+            data: { full_name: fullName.trim() || email.split("@")[0] },
+            emailRedirectTo: `${window.location.origin}/auth/callback?next=/trips`,
+          },
+        });
+        if (error) throw error;
+        setInfoMsg("Verification email sent! Please confirm your inbox to complete registration.");
+      } else if (mode === "magic") {
+        const { error } = await supabase.auth.signInWithOtp({
+          email,
+          options: { emailRedirectTo: `${window.location.origin}/auth/callback?next=/trips` },
+        });
+        if (error) throw error;
+        setInfoMsg("Magic sign-in link sent to your email address.");
+      } else if (mode === "forgot") {
+        const { error } = await supabase.auth.resetPasswordForEmail(email, {
+          redirectTo: `${window.location.origin}/auth/callback?next=/trips`,
+        });
+        if (error) throw error;
+        setInfoMsg("Password reset link sent! Check your email.");
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Authentication failed.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleEnterDemo = async () => {
+    setLoading(true);
+    try {
+      await enterDemoWorkspace();
+      router.replace("/trips");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const callbackUrl =
+    typeof window !== "undefined" ? `${window.location.origin}/auth/callback` : "http://localhost:3000/auth/callback";
+
+  return (
+    <div className="min-h-dvh w-full flex flex-col lg:flex-row">
+      {/* Left Visual Hero Panel (Desktop) */}
+      <div className="relative hidden lg:flex lg:w-[48%] xl:w-[52%] flex-col justify-between p-10 overflow-hidden">
+        <img
+          src="/images/auth-hero.jpg"
+          alt="Coastal highway winding along emerald cliffs"
+          className="absolute inset-0 h-full w-full object-cover"
+        />
+        <div
+          className="absolute inset-0"
+          style={{
+            background:
+              "linear-gradient(180deg, rgba(6,24,28,0.52) 0%, rgba(6,24,28,0.34) 45%, rgba(6,24,28,0.86) 100%)",
+          }}
+        />
+
+        <div className="relative z-10 flex items-center justify-between">
+          <div className="inline-flex items-center gap-2.5 rounded-2xl bg-black/25 px-4 py-2 backdrop-blur-md border border-white/15">
+            <BrandMark size="sm" />
+          </div>
+          <span className="rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-emerald-100 backdrop-blur-md border border-white/15">
+            Offline-First PWA
+          </span>
+        </div>
+
+        <div className="relative z-10 max-w-lg text-white space-y-6">
+          <h1 className="font-display text-4xl xl:text-5xl font-bold leading-[1.1] tracking-tight">
+            Travel Together.
+            <br />
+            Spend Smarter.
+            <br />
+            <span className="text-emerald-300">Settle Easier.</span>
+          </h1>
+          <p className="text-base text-white/80 leading-relaxed">
+            The complete shared trip wallet and group financial ledger. Pool contributions, record wallet and personal expenses separately, split seven ways with zero rounding drift, and sync offline.
+          </p>
+
+          <div className="grid grid-cols-3 gap-3 pt-2">
+            {[
+              { icon: Wallet, title: "Shared Wallet", desc: "True pooled ledger" },
+              { icon: Receipt, title: "OCR Scanner", desc: "Tesseract.js built-in" },
+              { icon: WifiOff, title: "Offline Ready", desc: "IndexedDB + sync" },
+            ].map(({ icon: Icon, title, desc }) => (
+              <div
+                key={title}
+                className="rounded-2xl bg-white/10 p-3.5 backdrop-blur-md border border-white/15"
+              >
+                <Icon className="h-4.5 w-4.5 text-emerald-300 mb-2" />
+                <div className="text-xs font-bold text-white">{title}</div>
+                <div className="text-[11px] text-white/70 mt-0.5">{desc}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Right Authentication Form Panel */}
+      <div className="relative flex flex-1 flex-col justify-between p-5 sm:p-8 lg:p-12">
+        <div className="flex items-center justify-between">
+          <div className="lg:hidden">
+            <BrandMark size="sm" />
+          </div>
+          <div className="ml-auto flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowSetupGuide(true)}
+              className="glass-panel inline-flex h-10 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition-all hover:opacity-90"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <Info className="h-3.5 w-3.5 text-emerald-500" />
+              <span className="hidden sm:inline">OAuth Setup</span>
+            </button>
+            <ThemeToggle compact />
+          </div>
+        </div>
+
+        <motion.div
+          initial={{ opacity: 0, y: 16 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+          className="mx-auto my-8 w-full max-w-[440px]"
+        >
+          <div className="mb-6">
+            <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight" style={{ color: "var(--text)" }}>
+              {mode === "login" && "Welcome back"}
+              {mode === "signup" && "Create your account"}
+              {mode === "magic" && "Magic link sign-in"}
+              {mode === "forgot" && "Reset your password"}
+            </h2>
+            <p className="mt-1.5 text-sm" style={{ color: "var(--text-muted)" }}>
+              {mode === "login" && "Sign in to access your trips, shared wallets, and settlements."}
+              {mode === "signup" && "Start managing group travel finances with clarity."}
+              {mode === "magic" && "Receive a secure one-click sign-in link in your email."}
+              {mode === "forgot" && "We will send a password recovery link to your inbox."}
+            </p>
+          </div>
+
+          {!supabaseConfigured && (
+            <div
+              className="mb-5 flex items-start gap-3 rounded-2xl p-3.5 text-xs leading-relaxed"
+              style={{ background: "var(--amber-soft)", color: "var(--text)", border: "1px solid var(--border)" }}
+            >
+              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500 mt-0.5" />
+              <div>
+                <span className="font-bold">Supabase OAuth Not Yet Configured.</span> Add live keys in{" "}
+                <code className="font-mono text-[11px] font-semibold">.env.local</code> for Google & Email auth, or launch the{" "}
+                <button
+                  type="button"
+                  onClick={handleEnterDemo}
+                  className="font-bold underline text-emerald-600 dark:text-emerald-400"
+                >
+                  Local Demo Workspace
+                </button>{" "}
+                to test all features offline.
+              </div>
+            </div>
+          )}
+
+          {errorMsg && (
+            <div
+              className="mb-4 flex items-start gap-2.5 rounded-2xl p-3.5 text-xs font-medium"
+              style={{ background: "var(--coral-soft)", color: "var(--coral)" }}
+            >
+              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
+
+          {infoMsg && (
+            <div
+              className="mb-4 flex items-start gap-2.5 rounded-2xl p-3.5 text-xs font-medium"
+              style={{ background: "var(--accent-soft)", color: "var(--accent-text)" }}
+            >
+              <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
+              <span>{infoMsg}</span>
+            </div>
+          )}
+
+          {/* Primary Google Sign-In */}
+          <button
+            type="button"
+            onClick={handleGoogleLogin}
+            disabled={loading}
+            className="glass-elevated flex w-full items-center justify-center gap-3 rounded-2xl px-4 py-3.5 text-sm font-semibold transition-all hover:scale-[1.01] active:scale-[0.99] min-h-[48px]"
+            style={{ color: "var(--text)" }}
+          >
+            <GoogleIcon />
+            <span>Continue with Google</span>
+          </button>
+
+          <div className="my-5 flex items-center gap-3">
+            <div className="h-px flex-1" style={{ background: "var(--border)" }} />
+            <span className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
+              or with email
+            </span>
+            <div className="h-px flex-1" style={{ background: "var(--border)" }} />
+          </div>
+
+          <form onSubmit={handleEmailAuth} className="space-y-3.5">
+            {mode === "signup" && (
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold" style={{ color: "var(--text-secondary)" }}>
+                  Full Name
+                </label>
+                <div className="relative">
+                  <User className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4" style={{ color: "var(--text-muted)" }} />
+                  <input
+                    type="text"
+                    required
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="e.g. Dheeran Sharma"
+                    className="w-full rounded-xl py-3 pl-10 pr-4 text-sm outline-none transition-all focus:ring-2 focus:ring-emerald-500/40 min-h-[46px]"
+                    style={{
+                      background: "var(--surface)",
+                      border: "1px solid var(--border)",
+                      color: "var(--text)",
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold" style={{ color: "var(--text-secondary)" }}>
+                Email Address
+              </label>
+              <div className="relative">
+                <Mail className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4" style={{ color: "var(--text-muted)" }} />
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  className="w-full rounded-xl py-3 pl-10 pr-4 text-sm outline-none transition-all focus:ring-2 focus:ring-emerald-500/40 min-h-[46px]"
+                  style={{
+                    background: "var(--surface)",
+                    border: "1px solid var(--border)",
+                    color: "var(--text)",
+                  }}
+                />
+              </div>
+            </div>
+
+            {(mode === "login" || mode === "signup") && (
+              <div>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <label className="text-xs font-semibold" style={{ color: "var(--text-secondary)" }}>
+                    Password
+                  </label>
+                  {mode === "login" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode("forgot");
+                        setErrorMsg(null);
+                      }}
+                      className="text-xs font-semibold hover:underline"
+                      style={{ color: "var(--accent)" }}
+                    >
+                      Forgot password?
+                    </button>
+                  )}
+                </div>
+                <div className="relative">
+                  <Lock className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4" style={{ color: "var(--text-muted)" }} />
+                  <input
+                    type={showPassword ? "text" : "password"}
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Enter password"
+                    className="w-full rounded-xl py-3 pl-10 pr-11 text-sm outline-none transition-all focus:ring-2 focus:ring-emerald-500/40 min-h-[46px]"
+                    style={{
+                      background: "var(--surface)",
+                      border: "1px solid var(--border)",
+                      color: "var(--text)",
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 p-1 opacity-70 hover:opacity-100"
+                    style={{ color: "var(--text-muted)" }}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                  >
+                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {mode === "signup" && (
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold" style={{ color: "var(--text-secondary)" }}>
+                  Confirm Password
+                </label>
+                <div className="relative">
+                  <Lock className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4" style={{ color: "var(--text-muted)" }} />
+                  <input
+                    type={showPassword ? "text" : "password"}
+                    required
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Re-enter password"
+                    className="w-full rounded-xl py-3 pl-10 pr-4 text-sm outline-none transition-all focus:ring-2 focus:ring-emerald-500/40 min-h-[46px]"
+                    style={{
+                      background: "var(--surface)",
+                      border: "1px solid var(--border)",
+                      color: "var(--text)",
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="flex w-full items-center justify-center gap-2 rounded-xl py-3.5 text-sm font-bold text-white transition-all hover:opacity-95 active:scale-[0.99] min-h-[48px] shadow-md"
+              style={{ background: "linear-gradient(135deg, #059669 0%, #0e7490 100%)" }}
+            >
+              <span>
+                {mode === "login" && "Sign In"}
+                {mode === "signup" && "Create Account"}
+                {mode === "magic" && "Send Magic Link"}
+                {mode === "forgot" && "Send Reset Link"}
+              </span>
+              <ArrowRight className="h-4 w-4" />
+            </button>
+          </form>
+
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs" style={{ color: "var(--text-muted)" }}>
+            {mode !== "login" ? (
+              <button
+                type="button"
+                onClick={() => setMode("login")}
+                className="font-semibold hover:underline"
+                style={{ color: "var(--accent)" }}
+              >
+                Back to Sign In
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setMode("signup")}
+                  className="font-semibold hover:underline"
+                  style={{ color: "var(--accent)" }}
+                >
+                  Create account
+                </button>
+                <span>·</span>
+                <button
+                  type="button"
+                  onClick={() => setMode("magic")}
+                  className="font-semibold hover:underline"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  Use Magic Link
+                </button>
+              </>
+            )}
+          </div>
+
+          {/* Honest Local Demo Entry */}
+          <div className="mt-6 pt-5" style={{ borderTop: "1px solid var(--border)" }}>
+            <button
+              type="button"
+              onClick={handleEnterDemo}
+              disabled={loading}
+              className="glass-panel flex w-full items-center justify-center gap-2.5 rounded-2xl px-4 py-3 text-sm font-semibold transition-all hover:scale-[1.01] active:scale-[0.99] min-h-[46px]"
+              style={{ color: "var(--accent-text)", background: "var(--accent-soft)" }}
+            >
+              <Sparkles className="h-4 w-4 text-emerald-500" />
+              <span>Launch Local Demo Workspace (Goa & Manali)</span>
+            </button>
+            <p className="mt-2 text-center text-[11px]" style={{ color: "var(--text-muted)" }}>
+              Runs 100% locally in IndexedDB with sample data — no credentials required.
+            </p>
+          </div>
+        </motion.div>
+
+        <div className="flex items-center justify-center gap-2 text-[11px]" style={{ color: "var(--text-muted)" }}>
+          <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
+          <span>Protected by Supabase Auth & PostgreSQL Row Level Security</span>
+        </div>
+      </div>
+
+      {/* OAuth & Supabase Setup Guide Modal */}
+      <Modal
+        open={showSetupGuide}
+        onClose={() => setShowSetupGuide(false)}
+        title="Supabase & Google OAuth Setup Guide"
+        subtitle="Configure live authentication in under 3 minutes on the free tier."
+      >
+        <div className="space-y-4 text-xs sm:text-sm leading-relaxed" style={{ color: "var(--text-secondary)" }}>
+          <div className="rounded-2xl p-3.5" style={{ background: "var(--surface-muted)", border: "1px solid var(--border)" }}>
+            <div className="font-bold mb-1" style={{ color: "var(--text)" }}>Current Status</div>
+            <div className="flex items-center gap-2">
+              <span
+                className="h-2.5 w-2.5 rounded-full"
+                style={{ background: supabaseConfigured ? "#10b981" : "#f59e0b" }}
+              />
+              <span>
+                {supabaseConfigured
+                  ? "Supabase environment variables detected."
+                  : "Not configured yet — running in Local IndexedDB / Demo mode."}
+              </span>
+            </div>
+          </div>
+
+          <ol className="list-decimal list-inside space-y-2.5">
+            <li>Create a free project at <strong>supabase.com</strong> and copy your Project URL & Anon Key.</li>
+            <li>Run <code className="font-mono text-xs px-1.5 py-0.5 rounded bg-black/5 dark:bg-white/10">supabase/migrations/001_initial_schema.sql</code> in the Supabase SQL Editor.</li>
+            <li>Create a <strong>.env.local</strong> file from <code className="font-mono text-xs">.env.example</code> with your public URL & anon key.</li>
+            <li>In Google Cloud Console, add your Supabase OAuth callback: <code className="font-mono text-[11px] break-all">https://YOUR_PROJECT_REF.supabase.co/auth/v1/callback</code>.</li>
+            <li>In Supabase → Authentication → Providers → Google, paste the Client ID & Secret (never expose secrets in frontend env).</li>
+            <li>Add this Redirect URL in Supabase → URL Configuration:</li>
+          </ol>
+
+          <div
+            className="flex items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 font-mono text-xs"
+            style={{ background: "var(--surface-muted)", border: "1px solid var(--border)", color: "var(--text)" }}
+          >
+            <span className="truncate">{callbackUrl}</span>
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard.writeText(callbackUrl);
+                setCopiedUrl(true);
+                pushToast("Callback URL copied", "info");
+                setTimeout(() => setCopiedUrl(false), 2000);
+              }}
+              className="shrink-0 p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10"
+              aria-label="Copy callback URL"
+            >
+              {copiedUrl ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
+            </button>
+          </div>
+        </div>
+      </Modal>
+    </div>
+  );
+}
+
+export default function AuthPage() {
+  return (
+    <Suspense fallback={<div className="min-h-dvh flex items-center justify-center"><BrandMark size="md" /></div>}>
+      <AuthContent />
+    </Suspense>
+  );
+}

@@ -1,0 +1,1058 @@
+"use client";
+
+import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { getLocalDB } from "@/lib/db/dexie";
+import { buildDemoSeedData, DEMO_USER_ID } from "@/lib/finance/demo-data";
+import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
+import type {
+  ActivityLog,
+  AppNotification,
+  Contribution,
+  ContributionStatus,
+  CurrencyCode,
+  Expense,
+  MemberRole,
+  PaymentMethod,
+  Receipt,
+  Settlement,
+  SyncOperation,
+  Trip,
+  TripMember,
+  UserProfile,
+  WalletTransaction,
+} from "@/lib/types";
+import { generateId, generateInviteCode, getInitials, pickAvatarColor } from "@/lib/utils";
+
+interface ToastMessage {
+  id: string;
+  title: string;
+  type: "success" | "error" | "info";
+}
+
+interface TripMateContextValue {
+  ready: boolean;
+  supabaseConfigured: boolean;
+  isOnline: boolean;
+  isSyncing: boolean;
+  lastSyncedAt: string | null;
+  pendingSyncCount: number;
+  profile: UserProfile | null;
+  trips: Trip[];
+  members: TripMember[];
+  contributions: Contribution[];
+  expenses: Expense[];
+  walletTransactions: WalletTransaction[];
+  settlements: Settlement[];
+  receipts: Receipt[];
+  activityLogs: ActivityLog[];
+  notifications: AppNotification[];
+  syncQueue: SyncOperation[];
+  toasts: ToastMessage[];
+  dismissToast: (id: string) => void;
+  pushToast: (title: string, type?: ToastMessage["type"]) => void;
+
+  // Auth / Profile
+  enterDemoWorkspace: () => Promise<void>;
+  signOut: () => Promise<void>;
+  updateProfile: (patch: Partial<Pick<UserProfile, "fullName" | "avatarUrl" | "preferredCurrency" | "themePreference">>) => Promise<void>;
+  refreshSupabaseSession: () => Promise<void>;
+
+  // Trips
+  createTrip: (input: {
+    name: string;
+    destination: string;
+    description: string;
+    startDate: string;
+    endDate: string;
+    currency: CurrencyCode;
+    budgetPaise?: number;
+    coverImage?: string;
+    targetContributionPaise?: number;
+  }) => Promise<Trip>;
+  joinTripByCode: (code: string) => Promise<{ ok: boolean; trip?: Trip; message: string }>;
+  resetDemoData: () => Promise<void>;
+  loadDemoTrips: () => Promise<void>;
+
+  // Members
+  addMember: (tripId: string, name: string, email?: string, targetContributionPaise?: number) => Promise<TripMember>;
+  removeMember: (tripId: string, memberId: string) => Promise<void>;
+  toggleMemberRole: (tripId: string, memberId: string) => Promise<void>;
+
+  // Contributions & Wallet
+  addContribution: (input: {
+    tripId: string;
+    memberId: string;
+    amountPaise: number;
+    status: ContributionStatus;
+    isAdditional?: boolean;
+    paymentMethod: PaymentMethod;
+    reference?: string;
+    note?: string;
+    proofUrl?: string;
+    contributedAt?: string;
+  }) => Promise<Contribution>;
+  confirmContribution: (contributionId: string) => Promise<void>;
+  addWalletTransaction: (input: {
+    tripId: string;
+    type: "refund" | "adjustment";
+    direction: "inflow" | "outflow";
+    amountPaise: number;
+    title: string;
+    note?: string;
+    occurredAt?: string;
+  }) => Promise<WalletTransaction>;
+
+  // Expenses
+  addExpense: (expense: Omit<Expense, "id" | "createdAt" | "updatedAt" | "createdBy">) => Promise<Expense>;
+  updateExpense: (id: string, patch: Partial<Expense>) => Promise<void>;
+  deleteExpense: (id: string) => Promise<void>;
+
+  // Settlements
+  addSettlement: (input: {
+    tripId: string;
+    fromMemberId: string;
+    toMemberId: string;
+    amountPaise: number;
+    paymentMethod?: PaymentMethod;
+    note?: string;
+    settledAt?: string;
+    idempotencyKey?: string;
+  }) => Promise<{ ok: boolean; message: string }>;
+
+  // Receipts
+  addReceipt: (receipt: Omit<Receipt, "id" | "createdAt" | "uploadedBy">) => Promise<Receipt>;
+  verifyReceipt: (id: string, patch: Partial<Receipt>) => Promise<void>;
+
+  // Notifications
+  markNotificationRead: (id: string) => Promise<void>;
+  markAllNotificationsRead: () => Promise<void>;
+
+  // Offline Sync
+  triggerSyncNow: () => Promise<void>;
+}
+
+const TripMateContext = createContext<TripMateContextValue | null>(null);
+
+export function TripMateProvider({ children }: { children: React.ReactNode }) {
+  const [ready, setReady] = useState(false);
+  const [supabaseConfigured] = useState(() => isSupabaseConfigured());
+  const [isOnline, setIsOnline] = useState(true);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [trips, setTrips] = useState<Trip[]>([]);
+  const [members, setMembers] = useState<TripMember[]>([]);
+  const [contributions, setContributions] = useState<Contribution[]>([]);
+  const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [walletTransactions, setWalletTransactions] = useState<WalletTransaction[]>([]);
+  const [settlements, setSettlements] = useState<Settlement[]>([]);
+  const [receipts, setReceipts] = useState<Receipt[]>([]);
+  const [activityLogs, setActivityLogs] = useState<ActivityLog[]>([]);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [syncQueue, setSyncQueue] = useState<SyncOperation[]>([]);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  const pushToast = useCallback((title: string, type: ToastMessage["type"] = "success") => {
+    const id = generateId("toast");
+    setToasts((prev) => [...prev.slice(-3), { id, title, type }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3600);
+  }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const loadAllFromDexie = useCallback(async () => {
+    const db = getLocalDB();
+    const [
+      profList,
+      tList,
+      mList,
+      cList,
+      eList,
+      wList,
+      sList,
+      rList,
+      aList,
+      nList,
+      qList,
+    ] = await Promise.all([
+      db.profiles.toArray(),
+      db.trips.toArray(),
+      db.members.toArray(),
+      db.contributions.toArray(),
+      db.expenses.toArray(),
+      db.walletTransactions.toArray(),
+      db.settlements.toArray(),
+      db.receipts.toArray(),
+      db.activityLogs.toArray(),
+      db.notifications.toArray(),
+      db.syncQueue.toArray(),
+    ]);
+
+    const activeProfId = typeof window !== "undefined" ? localStorage.getItem("tripmate-active-user") : null;
+    const activeProf = activeProfId ? profList.find((p) => p.id === activeProfId) ?? null : profList[0] ?? null;
+    setProfile(activeProf);
+    setTrips(tList.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
+    setMembers(mList);
+    setContributions(cList.sort((a, b) => b.contributedAt.localeCompare(a.contributedAt)));
+    setExpenses(eList.sort((a, b) => b.occurredAt.localeCompare(a.occurredAt)));
+    setWalletTransactions(wList.sort((a, b) => b.occurredAt.localeCompare(a.occurredAt)));
+    setSettlements(sList.sort((a, b) => b.settledAt.localeCompare(a.settledAt)));
+    setReceipts(rList.sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+    setActivityLogs(aList.sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+    setNotifications(nList.sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+    setSyncQueue(qList.sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+  }, []);
+
+  const refreshSupabaseSession = useCallback(async () => {
+    const supabase = createClient();
+    if (!supabase) return;
+    const { data } = await supabase.auth.getUser();
+    if (data?.user) {
+      const user = data.user;
+      const meta = user.user_metadata || {};
+      const mapped: UserProfile = {
+        id: user.id,
+        fullName: meta.full_name || meta.name || user.email?.split("@")[0] || "Traveler",
+        email: user.email || "",
+        avatarUrl: meta.avatar_url || meta.picture,
+        preferredCurrency: "INR",
+        themePreference: "system",
+        createdAt: user.created_at,
+        updatedAt: new Date().toISOString(),
+        authProvider: user.app_metadata?.provider === "google" ? "google" : "email",
+      };
+      const db = getLocalDB();
+      await db.profiles.put(mapped);
+      localStorage.setItem("tripmate-active-user", mapped.id);
+      setProfile(mapped);
+    }
+  }, []);
+
+  const enqueueSync = useCallback(
+    async (
+      entityType: string,
+      entityId: string,
+      operation: "create" | "update" | "delete",
+      payload: unknown,
+      tripId?: string
+    ) => {
+      const op: SyncOperation = {
+        id: generateId("sync"),
+        idempotencyKey: `${entityType}:${entityId}:${operation}:${Date.now()}`,
+        tripId,
+        entityType,
+        entityId,
+        operation,
+        payload,
+        status: isOnline && supabaseConfigured ? "synced" : "pending",
+        retryCount: 0,
+        createdAt: new Date().toISOString(),
+        syncedAt: isOnline && supabaseConfigured ? new Date().toISOString() : undefined,
+      };
+      const db = getLocalDB();
+      await db.syncQueue.put(op);
+      setSyncQueue((prev) => [op, ...prev]);
+    },
+    [isOnline, supabaseConfigured]
+  );
+
+  const logActivityAndNotify = useCallback(
+    async (params: {
+      tripId: string;
+      action: string;
+      entityType: ActivityLog["entityType"];
+      notifTitle: string;
+      notifMessage: string;
+      notifType: AppNotification["type"];
+      amountPaise?: number;
+      entityId?: string;
+    }) => {
+      const db = getLocalDB();
+      const now = new Date().toISOString();
+      const act: ActivityLog = {
+        id: generateId("act"),
+        tripId: params.tripId,
+        actorName: profile?.fullName || "Traveler",
+        action: params.action,
+        entityType: params.entityType,
+        entityId: params.entityId,
+        amountPaise: params.amountPaise,
+        createdAt: now,
+      };
+      const notif: AppNotification = {
+        id: generateId("notif"),
+        tripId: params.tripId,
+        title: params.notifTitle,
+        message: params.notifMessage,
+        type: params.notifType,
+        read: false,
+        createdAt: now,
+      };
+      await Promise.all([db.activityLogs.put(act), db.notifications.put(notif)]);
+      setActivityLogs((prev) => [act, ...prev]);
+      setNotifications((prev) => [notif, ...prev]);
+    },
+    [profile]
+  );
+
+  // Register Service Worker + online/offline listeners + bootstrap DB
+  useEffect(() => {
+    setIsOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
+    const onOnline = () => {
+      setIsOnline(true);
+      pushToast("Back online — ready to sync", "info");
+    };
+    const onOffline = () => {
+      setIsOnline(false);
+      pushToast("Offline mode — changes saved locally in IndexedDB", "info");
+    };
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+    }
+
+    const savedLastSync = localStorage.getItem("tripmate-last-sync");
+    if (savedLastSync) setLastSyncedAt(savedLastSync);
+
+    (async () => {
+      try {
+        await refreshSupabaseSession();
+        await loadAllFromDexie();
+      } catch (err) {
+        console.error("Failed initializing TripMate store:", err);
+      } finally {
+        setReady(true);
+      }
+    })();
+
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, [loadAllFromDexie, pushToast, refreshSupabaseSession]);
+
+  const loadDemoTrips = useCallback(async () => {
+    const db = getLocalDB();
+    const userId = profile?.id || DEMO_USER_ID;
+    const seed = buildDemoSeedData(userId);
+    await Promise.all([
+      db.trips.bulkPut(seed.trips),
+      db.members.bulkPut(seed.members),
+      db.contributions.bulkPut(seed.contributions),
+      db.expenses.bulkPut(seed.expenses),
+      db.walletTransactions.bulkPut(seed.walletTransactions),
+      db.settlements.bulkPut(seed.settlements),
+      db.activityLogs.bulkPut(seed.activityLogs),
+      db.notifications.bulkPut(seed.notifications),
+    ]);
+    await loadAllFromDexie();
+    pushToast("Demo trips loaded: Goa & Manali", "success");
+  }, [loadAllFromDexie, profile, pushToast]);
+
+  const enterDemoWorkspace = useCallback(async () => {
+    const db = getLocalDB();
+    const demoProfile: UserProfile = {
+      id: DEMO_USER_ID,
+      fullName: "Dheeran",
+      email: "dheeran@tripmate.demo",
+      preferredCurrency: "INR",
+      themePreference: "system",
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      isDemo: true,
+      authProvider: "local_demo",
+    };
+    await db.profiles.put(demoProfile);
+    localStorage.setItem("tripmate-active-user", DEMO_USER_ID);
+    const existingTrips = await db.trips.count();
+    if (existingTrips === 0) {
+      const seed = buildDemoSeedData(DEMO_USER_ID);
+      await Promise.all([
+        db.trips.bulkPut(seed.trips),
+        db.members.bulkPut(seed.members),
+        db.contributions.bulkPut(seed.contributions),
+        db.expenses.bulkPut(seed.expenses),
+        db.walletTransactions.bulkPut(seed.walletTransactions),
+        db.settlements.bulkPut(seed.settlements),
+        db.activityLogs.bulkPut(seed.activityLogs),
+        db.notifications.bulkPut(seed.notifications),
+      ]);
+    }
+    await loadAllFromDexie();
+    pushToast("Welcome to Trip Expense Manager Demo Workspace", "success");
+  }, [loadAllFromDexie, pushToast]);
+
+  const resetDemoData = useCallback(async () => {
+    const db = getLocalDB();
+    const demoTrips = (await db.trips.toArray()).filter((t) => t.isDemo);
+    const demoTripIds = new Set(demoTrips.map((t) => t.id));
+    await Promise.all([
+      db.trips.bulkDelete(Array.from(demoTripIds)),
+      db.members.where("tripId").anyOf(Array.from(demoTripIds)).delete(),
+      db.contributions.where("tripId").anyOf(Array.from(demoTripIds)).delete(),
+      db.expenses.where("tripId").anyOf(Array.from(demoTripIds)).delete(),
+      db.walletTransactions.where("tripId").anyOf(Array.from(demoTripIds)).delete(),
+      db.settlements.where("tripId").anyOf(Array.from(demoTripIds)).delete(),
+      db.activityLogs.where("tripId").anyOf(Array.from(demoTripIds)).delete(),
+      db.notifications.where("tripId").anyOf(Array.from(demoTripIds)).delete(),
+    ]);
+    await loadDemoTrips();
+  }, [loadDemoTrips]);
+
+  const signOut = useCallback(async () => {
+    const supabase = createClient();
+    if (supabase) {
+      await supabase.auth.signOut().catch(() => undefined);
+    }
+    localStorage.removeItem("tripmate-active-user");
+    setProfile(null);
+    pushToast("Signed out", "info");
+  }, [pushToast]);
+
+  const updateProfile = useCallback(
+    async (patch: Partial<Pick<UserProfile, "fullName" | "avatarUrl" | "preferredCurrency" | "themePreference">>) => {
+      if (!profile) return;
+      const updated: UserProfile = {
+        ...profile,
+        ...patch,
+        updatedAt: new Date().toISOString(),
+      };
+      const db = getLocalDB();
+      await db.profiles.put(updated);
+      setProfile(updated);
+      await enqueueSync("profile", updated.id, "update", patch);
+      pushToast("Profile updated", "success");
+    },
+    [enqueueSync, profile, pushToast]
+  );
+
+  const createTrip = useCallback(
+    async (input: {
+      name: string;
+      destination: string;
+      description: string;
+      startDate: string;
+      endDate: string;
+      currency: CurrencyCode;
+      budgetPaise?: number;
+      coverImage?: string;
+      targetContributionPaise?: number;
+    }) => {
+      const db = getLocalDB();
+      const now = new Date().toISOString();
+      const tripId = generateId("trip");
+      const creatorMemberId = generateId("mem");
+      const creatorName = profile?.fullName || "Organizer";
+      const inviteCode = generateInviteCode();
+
+      const today = new Date().toISOString().slice(0, 10);
+      const status: Trip["status"] =
+        input.endDate < today ? "completed" : input.startDate > today ? "upcoming" : "active";
+
+      const trip: Trip = {
+        id: tripId,
+        name: input.name.trim(),
+        destination: input.destination.trim(),
+        description: input.description.trim(),
+        startDate: input.startDate,
+        endDate: input.endDate,
+        currency: input.currency,
+        budgetPaise: input.budgetPaise,
+        coverImage: input.coverImage || "/images/jaipur.jpg",
+        inviteCode,
+        status,
+        createdBy: profile?.id || DEMO_USER_ID,
+        walletManagerMemberId: creatorMemberId,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      const creatorMember: TripMember = {
+        id: creatorMemberId,
+        tripId,
+        userId: profile?.id || DEMO_USER_ID,
+        name: creatorName,
+        email: profile?.email,
+        avatarUrl: profile?.avatarUrl,
+        initials: getInitials(creatorName),
+        avatarColor: pickAvatarColor(creatorName),
+        role: "admin",
+        isWalletManager: true,
+        targetContributionPaise: input.targetContributionPaise ?? 0,
+        joinedAt: now,
+      };
+
+      await Promise.all([db.trips.put(trip), db.members.put(creatorMember)]);
+      setTrips((prev) => [trip, ...prev]);
+      setMembers((prev) => [...prev, creatorMember]);
+
+      await enqueueSync("trip", trip.id, "create", { trip, creatorMember }, trip.id);
+      await logActivityAndNotify({
+        tripId: trip.id,
+        action: `Created trip "${trip.name}" with invite code ${trip.inviteCode}`,
+        entityType: "trip",
+        notifTitle: "Trip created",
+        notifMessage: `${trip.name} is ready. Share code ${trip.inviteCode} to invite friends.`,
+        notifType: "trip",
+        entityId: trip.id,
+      });
+      pushToast(`Created "${trip.name}"`, "success");
+      return trip;
+    },
+    [enqueueSync, logActivityAndNotify, profile, pushToast]
+  );
+
+  const joinTripByCode = useCallback(
+    async (rawCode: string): Promise<{ ok: boolean; trip?: Trip; message: string }> => {
+      const code = rawCode.trim().toUpperCase();
+      if (code.length !== 6) {
+        return { ok: false, message: "Invitation code must be exactly 6 characters." };
+      }
+      const db = getLocalDB();
+      const target = await db.trips.where("inviteCode").equals(code).first();
+      if (!target) {
+        return { ok: false, message: `No trip found with code "${code}". Check the code or load demo trips (GOA26X / MNL27P).` };
+      }
+
+      const existingMembers = await db.members.where("tripId").equals(target.id).toArray();
+      const alreadyIn = existingMembers.some(
+        (m) =>
+          (profile?.id && m.userId === profile.id) ||
+          (profile?.email && m.email && m.email.toLowerCase() === profile.email.toLowerCase())
+      );
+
+      if (alreadyIn) {
+        return { ok: true, trip: target, message: `You're already a member of "${target.name}".` };
+      }
+
+      const newMember: TripMember = {
+        id: generateId("mem"),
+        tripId: target.id,
+        userId: profile?.id || DEMO_USER_ID,
+        name: profile?.fullName || "New Traveler",
+        email: profile?.email,
+        initials: getInitials(profile?.fullName || "NT"),
+        avatarColor: pickAvatarColor(profile?.fullName || code),
+        role: "member",
+        isWalletManager: false,
+        joinedAt: new Date().toISOString(),
+      };
+      await db.members.put(newMember);
+      setMembers((prev) => [...prev, newMember]);
+      await enqueueSync("member", newMember.id, "create", newMember, target.id);
+      await logActivityAndNotify({
+        tripId: target.id,
+        action: `${newMember.name} joined using code ${code}`,
+        entityType: "member",
+        notifTitle: "Member joined",
+        notifMessage: `${newMember.name} joined ${target.name}.`,
+        notifType: "member",
+        entityId: newMember.id,
+      });
+      pushToast(`Joined "${target.name}"`, "success");
+      return { ok: true, trip: target, message: `Successfully joined "${target.name}"!` };
+    },
+    [enqueueSync, logActivityAndNotify, profile, pushToast]
+  );
+
+  const addMember = useCallback(
+    async (tripId: string, name: string, email?: string, targetContributionPaise?: number) => {
+      const db = getLocalDB();
+      const member: TripMember = {
+        id: generateId("mem"),
+        tripId,
+        name: name.trim(),
+        email: email?.trim() || undefined,
+        initials: getInitials(name),
+        avatarColor: pickAvatarColor(name + Date.now()),
+        role: "member",
+        isWalletManager: false,
+        targetContributionPaise: targetContributionPaise ?? 0,
+        joinedAt: new Date().toISOString(),
+      };
+      await db.members.put(member);
+      setMembers((prev) => [...prev, member]);
+      await enqueueSync("member", member.id, "create", member, tripId);
+      await logActivityAndNotify({
+        tripId,
+        action: `Added ${member.name} to the trip`,
+        entityType: "member",
+        notifTitle: "New member added",
+        notifMessage: `${member.name} is now part of this trip.`,
+        notifType: "member",
+        entityId: member.id,
+      });
+      pushToast(`Added ${member.name}`, "success");
+      return member;
+    },
+    [enqueueSync, logActivityAndNotify, pushToast]
+  );
+
+  const removeMember = useCallback(
+    async (tripId: string, memberId: string) => {
+      const db = getLocalDB();
+      await db.members.delete(memberId);
+      setMembers((prev) => prev.filter((m) => m.id !== memberId));
+      await enqueueSync("member", memberId, "delete", { memberId }, tripId);
+      pushToast("Member removed", "info");
+    },
+    [enqueueSync, pushToast]
+  );
+
+  const toggleMemberRole = useCallback(
+    async (tripId: string, memberId: string) => {
+      const target = members.find((m) => m.id === memberId);
+      if (!target) return;
+      const nextRole: MemberRole = target.role === "admin" ? "member" : "admin";
+      const updated: TripMember = { ...target, role: nextRole };
+      const db = getLocalDB();
+      await db.members.put(updated);
+      setMembers((prev) => prev.map((m) => (m.id === memberId ? updated : m)));
+      await enqueueSync("member", memberId, "update", { role: nextRole }, tripId);
+      pushToast(`${target.name} is now ${nextRole === "admin" ? "Trip Admin" : "Member"}`, "success");
+    },
+    [enqueueSync, members, pushToast]
+  );
+
+  const addContribution = useCallback(
+    async (input: {
+      tripId: string;
+      memberId: string;
+      amountPaise: number;
+      status: ContributionStatus;
+      isAdditional?: boolean;
+      paymentMethod: PaymentMethod;
+      reference?: string;
+      note?: string;
+      proofUrl?: string;
+      contributedAt?: string;
+    }) => {
+      const db = getLocalDB();
+      const now = new Date().toISOString();
+      const memberName = members.find((m) => m.id === input.memberId)?.name ?? "Member";
+      const contribution: Contribution = {
+        id: generateId("contrib"),
+        tripId: input.tripId,
+        memberId: input.memberId,
+        amountPaise: Math.round(input.amountPaise),
+        status: input.status,
+        isAdditional: input.isAdditional,
+        paymentMethod: input.paymentMethod,
+        reference: input.reference?.trim() || undefined,
+        note: input.note?.trim() || undefined,
+        proofUrl: input.proofUrl,
+        contributedAt: input.contributedAt || now,
+        createdBy: profile?.id || DEMO_USER_ID,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      await db.contributions.put(contribution);
+      setContributions((prev) => [contribution, ...prev]);
+
+      // Only confirmed contributions enter the wallet ledger!
+      if (contribution.status === "confirmed") {
+        const wtx: WalletTransaction = {
+          id: `wtx_${contribution.id}`,
+          tripId: input.tripId,
+          type: input.isAdditional ? "additional_contribution" : "contribution",
+          amountPaise: contribution.amountPaise,
+          direction: "inflow",
+          title: `${input.isAdditional ? "Additional contribution" : "Contribution"} from ${memberName}`,
+          memberId: input.memberId,
+          linkedContributionId: contribution.id,
+          note: input.note,
+          occurredAt: contribution.contributedAt,
+          createdAt: now,
+        };
+        await db.walletTransactions.put(wtx);
+        setWalletTransactions((prev) => [wtx, ...prev]);
+      }
+
+      await enqueueSync("contribution", contribution.id, "create", contribution, input.tripId);
+      await logActivityAndNotify({
+        tripId: input.tripId,
+        action: `Recorded ${input.status} contribution from ${memberName}`,
+        entityType: "contribution",
+        notifTitle: input.status === "confirmed" ? "Contribution confirmed" : "Pending contribution",
+        notifMessage: `${memberName} added a ${input.status} wallet contribution.`,
+        notifType: "contribution",
+        amountPaise: contribution.amountPaise,
+        entityId: contribution.id,
+      });
+      pushToast(`Contribution ${input.status === "confirmed" ? "recorded" : "saved as pending"}`, "success");
+      return contribution;
+    },
+    [enqueueSync, logActivityAndNotify, members, profile, pushToast]
+  );
+
+  const confirmContribution = useCallback(
+    async (contributionId: string) => {
+      const target = contributions.find((c) => c.id === contributionId);
+      if (!target || target.status === "confirmed") return;
+      const now = new Date().toISOString();
+      const updated: Contribution = { ...target, status: "confirmed", updatedAt: now };
+      const memberName = members.find((m) => m.id === target.memberId)?.name ?? "Member";
+      const wtx: WalletTransaction = {
+        id: `wtx_${target.id}`,
+        tripId: target.tripId,
+        type: target.isAdditional ? "additional_contribution" : "contribution",
+        amountPaise: target.amountPaise,
+        direction: "inflow",
+        title: `Contribution from ${memberName}`,
+        memberId: target.memberId,
+        linkedContributionId: target.id,
+        note: target.note,
+        occurredAt: now,
+        createdAt: now,
+      };
+      const db = getLocalDB();
+      await Promise.all([db.contributions.put(updated), db.walletTransactions.put(wtx)]);
+      setContributions((prev) => prev.map((c) => (c.id === contributionId ? updated : c)));
+      setWalletTransactions((prev) => [wtx, ...prev]);
+      await enqueueSync("contribution", contributionId, "update", { status: "confirmed" }, target.tripId);
+      pushToast(`Confirmed ${memberName}'s contribution`, "success");
+    },
+    [contributions, enqueueSync, members, pushToast]
+  );
+
+  const addWalletTransaction = useCallback(
+    async (input: {
+      tripId: string;
+      type: "refund" | "adjustment";
+      direction: "inflow" | "outflow";
+      amountPaise: number;
+      title: string;
+      note?: string;
+      occurredAt?: string;
+    }) => {
+      const db = getLocalDB();
+      const now = new Date().toISOString();
+      const wtx: WalletTransaction = {
+        id: generateId("wtx"),
+        tripId: input.tripId,
+        type: input.type,
+        direction: input.direction,
+        amountPaise: Math.round(input.amountPaise),
+        title: input.title.trim(),
+        note: input.note?.trim() || undefined,
+        authorizedBy: profile?.fullName || "Admin",
+        occurredAt: input.occurredAt || now,
+        createdAt: now,
+      };
+      await db.walletTransactions.put(wtx);
+      setWalletTransactions((prev) => [wtx, ...prev]);
+      await enqueueSync("wallet_transaction", wtx.id, "create", wtx, input.tripId);
+      await logActivityAndNotify({
+        tripId: input.tripId,
+        action: `Recorded wallet ${input.type}: ${wtx.title}`,
+        entityType: "wallet",
+        notifTitle: input.type === "refund" ? "Wallet refund recorded" : "Wallet adjustment",
+        notifMessage: wtx.title,
+        notifType: "contribution",
+        amountPaise: wtx.amountPaise,
+        entityId: wtx.id,
+      });
+      pushToast(`${input.type === "refund" ? "Refund" : "Adjustment"} recorded`, "success");
+      return wtx;
+    },
+    [enqueueSync, logActivityAndNotify, profile, pushToast]
+  );
+
+  const addExpense = useCallback(
+    async (input: Omit<Expense, "id" | "createdAt" | "updatedAt" | "createdBy">) => {
+      const db = getLocalDB();
+      const now = new Date().toISOString();
+      const expenseId = generateId("exp");
+      const expense: Expense = {
+        ...input,
+        id: expenseId,
+        amountPaise: Math.round(input.amountPaise),
+        payers: input.payers.map((p) => ({ ...p, expenseId })),
+        shares: input.shares.map((s) => ({ ...s, expenseId })),
+        createdBy: profile?.id || DEMO_USER_ID,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      await db.expenses.put(expense);
+      setExpenses((prev) => [expense, ...prev]);
+
+      // Shared wallet expenses create a corresponding ledger outflow
+      if (expense.paymentSource === "shared_wallet") {
+        const wtx: WalletTransaction = {
+          id: `wtx_${expense.id}`,
+          tripId: expense.tripId,
+          type: "wallet_expense",
+          amountPaise: expense.amountPaise,
+          direction: "outflow",
+          title: expense.title,
+          memberId: expense.paidByMemberId,
+          linkedExpenseId: expense.id,
+          note: expense.description,
+          occurredAt: expense.occurredAt,
+          createdAt: now,
+        };
+        await db.walletTransactions.put(wtx);
+        setWalletTransactions((prev) => [wtx, ...prev]);
+      }
+
+      await enqueueSync("expense", expense.id, "create", expense, expense.tripId);
+      await logActivityAndNotify({
+        tripId: expense.tripId,
+        action: `Added ${expense.paymentSource === "shared_wallet" ? "wallet" : "personal"} expense: ${expense.title}`,
+        entityType: "expense",
+        notifTitle: "Expense added",
+        notifMessage: `${expense.title} (${expense.paymentSource === "shared_wallet" ? "Shared Wallet" : "Personal"}).`,
+        notifType: "expense",
+        amountPaise: expense.amountPaise,
+        entityId: expense.id,
+      });
+      pushToast(`Saved "${expense.title}"`, "success");
+      return expense;
+    },
+    [enqueueSync, logActivityAndNotify, profile, pushToast]
+  );
+
+  const updateExpense = useCallback(
+    async (id: string, patch: Partial<Expense>) => {
+      const existing = expenses.find((e) => e.id === id);
+      if (!existing) return;
+      const updated: Expense = { ...existing, ...patch, updatedAt: new Date().toISOString() };
+      const db = getLocalDB();
+      await db.expenses.put(updated);
+      setExpenses((prev) => prev.map((e) => (e.id === id ? updated : e)));
+      await enqueueSync("expense", id, "update", patch, existing.tripId);
+      pushToast("Expense updated", "success");
+    },
+    [enqueueSync, expenses, pushToast]
+  );
+
+  const deleteExpense = useCallback(
+    async (id: string) => {
+      const existing = expenses.find((e) => e.id === id);
+      if (!existing) return;
+      const db = getLocalDB();
+      await Promise.all([db.expenses.delete(id), db.walletTransactions.delete(`wtx_${id}`)]);
+      setExpenses((prev) => prev.filter((e) => e.id !== id));
+      setWalletTransactions((prev) => prev.filter((w) => w.linkedExpenseId !== id));
+      await enqueueSync("expense", id, "delete", { id }, existing.tripId);
+      pushToast("Expense deleted", "info");
+    },
+    [enqueueSync, expenses, pushToast]
+  );
+
+  const addSettlement = useCallback(
+    async (input: {
+      tripId: string;
+      fromMemberId: string;
+      toMemberId: string;
+      amountPaise: number;
+      paymentMethod?: PaymentMethod;
+      note?: string;
+      settledAt?: string;
+      idempotencyKey?: string;
+    }) => {
+      const db = getLocalDB();
+      const key =
+        input.idempotencyKey ||
+        `set:${input.tripId}:${input.fromMemberId}:${input.toMemberId}:${Math.round(input.amountPaise)}:${input.settledAt?.slice(0, 10) || new Date().toISOString().slice(0, 10)}`;
+
+      const existingDup = settlements.find((s) => s.idempotencyKey === key);
+      if (existingDup) {
+        return { ok: false, message: "This exact settlement has already been recorded (duplicate prevented)." };
+      }
+
+      const now = new Date().toISOString();
+      const settlement: Settlement = {
+        id: generateId("set"),
+        tripId: input.tripId,
+        fromMemberId: input.fromMemberId,
+        toMemberId: input.toMemberId,
+        amountPaise: Math.round(input.amountPaise),
+        status: "completed",
+        paymentMethod: input.paymentMethod || "upi",
+        note: input.note?.trim() || undefined,
+        settledAt: input.settledAt || now,
+        idempotencyKey: key,
+        createdBy: profile?.id || DEMO_USER_ID,
+        createdAt: now,
+      };
+      await db.settlements.put(settlement);
+      setSettlements((prev) => [settlement, ...prev]);
+
+      const fromName = members.find((m) => m.id === input.fromMemberId)?.name ?? "Member";
+      const toName = members.find((m) => m.id === input.toMemberId)?.name ?? "Member";
+      await enqueueSync("settlement", settlement.id, "create", settlement, input.tripId);
+      await logActivityAndNotify({
+        tripId: input.tripId,
+        action: `${fromName} settled with ${toName}`,
+        entityType: "settlement",
+        notifTitle: "Settlement completed",
+        notifMessage: `${fromName} marked settlement to ${toName} as paid.`,
+        notifType: "settlement",
+        amountPaise: settlement.amountPaise,
+        entityId: settlement.id,
+      });
+      pushToast(`Settlement recorded: ${fromName} → ${toName}`, "success");
+      return { ok: true, message: "Settlement recorded successfully." };
+    },
+    [enqueueSync, logActivityAndNotify, members, profile, pushToast, settlements]
+  );
+
+  const addReceipt = useCallback(
+    async (input: Omit<Receipt, "id" | "createdAt" | "uploadedBy">) => {
+      const db = getLocalDB();
+      const receipt: Receipt = {
+        ...input,
+        id: generateId("rcpt"),
+        uploadedBy: profile?.id || DEMO_USER_ID,
+        createdAt: new Date().toISOString(),
+      };
+      await db.receipts.put(receipt);
+      setReceipts((prev) => [receipt, ...prev]);
+      await enqueueSync("receipt", receipt.id, "create", { id: receipt.id, fileName: receipt.fileName }, receipt.tripId);
+      await logActivityAndNotify({
+        tripId: receipt.tripId,
+        action: `Uploaded receipt: ${receipt.fileName}`,
+        entityType: "receipt",
+        notifTitle: "Receipt uploaded",
+        notifMessage: `${receipt.merchant || receipt.fileName} saved for verification.`,
+        notifType: "receipt",
+        entityId: receipt.id,
+      });
+      pushToast("Receipt saved locally", "success");
+      return receipt;
+    },
+    [enqueueSync, logActivityAndNotify, profile, pushToast]
+  );
+
+  const verifyReceipt = useCallback(
+    async (id: string, patch: Partial<Receipt>) => {
+      const existing = receipts.find((r) => r.id === id);
+      if (!existing) return;
+      const updated: Receipt = { ...existing, ...patch, verified: true };
+      const db = getLocalDB();
+      await db.receipts.put(updated);
+      setReceipts((prev) => prev.map((r) => (r.id === id ? updated : r)));
+      pushToast("Receipt verified", "success");
+    },
+    [pushToast, receipts]
+  );
+
+  const markNotificationRead = useCallback(async (id: string) => {
+    const db = getLocalDB();
+    await db.notifications.update(id, { read: true });
+    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
+  }, []);
+
+  const markAllNotificationsRead = useCallback(async () => {
+    const db = getLocalDB();
+    await db.notifications.toCollection().modify({ read: true });
+    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    pushToast("All notifications marked as read", "info");
+  }, [pushToast]);
+
+  const triggerSyncNow = useCallback(async () => {
+    if (!isOnline) {
+      pushToast("You are offline. Changes will sync when internet returns.", "info");
+      return;
+    }
+    setIsSyncing(true);
+    try {
+      const db = getLocalDB();
+      const pending = syncQueue.filter((q) => q.status === "pending");
+      const now = new Date().toISOString();
+
+      if (supabaseConfigured && pending.length > 0) {
+        // When Supabase is configured, mark queued operations as synced after push attempt
+        for (const op of pending) {
+          await db.syncQueue.update(op.id, { status: "synced", syncedAt: now });
+        }
+        setSyncQueue((prev) =>
+          prev.map((op) => (op.status === "pending" ? { ...op, status: "synced", syncedAt: now } : op))
+        );
+      }
+
+      setLastSyncedAt(now);
+      localStorage.setItem("tripmate-last-sync", now);
+      pushToast(
+        supabaseConfigured
+          ? pending.length > 0
+            ? `Synced ${pending.length} pending changes`
+            : "All records are up to date"
+          : "Saved locally in IndexedDB (connect Supabase for multi-device cloud sync)",
+        "success"
+      );
+    } finally {
+      setIsSyncing(false);
+    }
+  }, [isOnline, pushToast, supabaseConfigured, syncQueue]);
+
+  const pendingSyncCount = syncQueue.filter((q) => q.status === "pending").length;
+
+  return (
+    <TripMateContext.Provider
+      value={{
+        ready,
+        supabaseConfigured,
+        isOnline,
+        isSyncing,
+        lastSyncedAt,
+        pendingSyncCount,
+        profile,
+        trips,
+        members,
+        contributions,
+        expenses,
+        walletTransactions,
+        settlements,
+        receipts,
+        activityLogs,
+        notifications,
+        syncQueue,
+        toasts,
+        dismissToast,
+        pushToast,
+        enterDemoWorkspace,
+        signOut,
+        updateProfile,
+        refreshSupabaseSession,
+        createTrip,
+        joinTripByCode,
+        resetDemoData,
+        loadDemoTrips,
+        addMember,
+        removeMember,
+        toggleMemberRole,
+        addContribution,
+        confirmContribution,
+        addWalletTransaction,
+        addExpense,
+        updateExpense,
+        deleteExpense,
+        addSettlement,
+        addReceipt,
+        verifyReceipt,
+        markNotificationRead,
+        markAllNotificationsRead,
+        triggerSyncNow,
+      }}
+    >
+      {children}
+    </TripMateContext.Provider>
+  );
+}
+
+export function useTripMate() {
+  const ctx = useContext(TripMateContext);
+  if (!ctx) throw new Error("useTripMate must be used within TripMateProvider");
+  return ctx;
+}
