@@ -110,6 +110,7 @@ interface TripMateContextValue {
     note?: string;
     occurredAt?: string;
   }) => Promise<WalletTransaction>;
+  transferWalletHolder: (tripId: string, newHolderMemberId: string, note?: string) => Promise<void>;
 
   // Expenses
   addExpense: (expense: Omit<Expense, "id" | "createdAt" | "updatedAt" | "createdBy">) => Promise<Expense>;
@@ -697,6 +698,54 @@ export function TripMateProvider({ children }: { children: React.ReactNode }) {
     [enqueueSync, members, pushToast]
   );
 
+  const transferWalletHolder = useCallback(
+    async (tripId: string, newHolderMemberId: string, note?: string) => {
+      const trip = trips.find((t) => t.id === tripId);
+      const newHolder = members.find((m) => m.tripId === tripId && m.id === newHolderMemberId);
+      if (!trip || !newHolder) return;
+      const oldHolder = members.find((m) => m.tripId === tripId && m.isWalletManager);
+      if (oldHolder?.id === newHolder.id) {
+        pushToast(`${newHolder.name} already holds the common wallet`, "info");
+        return;
+      }
+
+      const db = getLocalDB();
+      const updatedTrip: Trip = {
+        ...trip,
+        walletManagerMemberId: newHolder.id,
+        updatedAt: new Date().toISOString(),
+      };
+      const updatedMembers = members
+        .filter((m) => m.tripId === tripId)
+        .map((m) => ({ ...m, isWalletManager: m.id === newHolder.id }));
+
+      await Promise.all([db.trips.put(updatedTrip), db.members.bulkPut(updatedMembers)]);
+      setTrips((prev) => prev.map((t) => (t.id === tripId ? updatedTrip : t)));
+      setMembers((prev) =>
+        prev.map((m) => (m.tripId === tripId ? { ...m, isWalletManager: m.id === newHolder.id } : m))
+      );
+
+      await enqueueSync(
+        "trip",
+        tripId,
+        "update",
+        { walletManagerMemberId: newHolder.id, note: note?.trim() || undefined },
+        tripId
+      );
+      await logActivityAndNotify({
+        tripId,
+        action: `Transferred common wallet custody from ${oldHolder?.name || "previous holder"} to ${newHolder.name}${note?.trim() ? ` (${note.trim()})` : ""}`,
+        entityType: "wallet",
+        notifTitle: "Common wallet holder changed",
+        notifMessage: `${newHolder.name} now holds the common trip wallet money.`,
+        notifType: "contribution",
+        entityId: newHolder.id,
+      });
+      pushToast(`Common wallet is now held by ${newHolder.name}`, "success");
+    },
+    [enqueueSync, logActivityAndNotify, members, pushToast, trips]
+  );
+
   const addContribution = useCallback(
     async (input: {
       tripId: string;
@@ -1182,6 +1231,7 @@ export function TripMateProvider({ children }: { children: React.ReactNode }) {
         addContribution,
         confirmContribution,
         addWalletTransaction,
+        transferWalletHolder,
         addExpense,
         updateExpense,
         deleteExpense,

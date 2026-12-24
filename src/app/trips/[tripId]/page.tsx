@@ -74,7 +74,7 @@ type WorkspaceTab =
 
 const NAV_ITEMS: { id: WorkspaceTab; label: string; Icon: React.ElementType }[] = [
   { id: "overview", label: "Overview", Icon: LayoutDashboard },
-  { id: "wallet", label: "Wallet", Icon: Wallet },
+  { id: "wallet", label: "Common Wallet", Icon: Wallet },
   { id: "expenses", label: "Expenses", Icon: ReceiptText },
   { id: "receipts", label: "Receipts", Icon: ScanLine },
   { id: "settlements", label: "Settle", Icon: Scale },
@@ -109,6 +109,7 @@ export default function TripWorkspacePage() {
     notifications,
     confirmContribution,
     addWalletTransaction,
+    transferWalletHolder,
     deleteExpense,
     addMember,
     removeMember,
@@ -137,6 +138,9 @@ export default function TripWorkspacePage() {
   const [showAddMember, setShowAddMember] = useState(false);
   const [settleTarget, setSettleTarget] = useState<SimplifiedDebt | null>(null);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  const [showTransferHolder, setShowTransferHolder] = useState(false);
+  const [nextHolderId, setNextHolderId] = useState("");
+  const [holderNote, setHolderNote] = useState("");
 
   // Filters for expenses tab
   const [searchQuery, setSearchQuery] = useState("");
@@ -804,19 +808,19 @@ export default function TripWorkspacePage() {
             </motion.div>
           )}
 
-          {/* ==================== WALLET TAB ==================== */}
+          {/* ==================== COMMON WALLET TAB ==================== */}
           {tab === "wallet" && (
             <div className="space-y-6">
               <div className="wallet-surface rounded-3xl p-6 text-white flex flex-col md:flex-row md:items-center md:justify-between gap-4">
                 <div>
                   <div className="text-xs uppercase tracking-wider font-semibold text-emerald-200">
-                    Available Shared Wallet Balance
+                    Common Trip Wallet · Everyone&apos;s Pooled Money
                   </div>
                   <div className="mt-1 font-display text-4xl font-bold tabular-nums">
                     {formatMoney(wallet.availableBalancePaise, trip.currency)}
                   </div>
-                  <div className="mt-1 text-xs text-emerald-100/80">
-                    Confirmed Contributions + Refunds − Shared Wallet Expenses
+                  <div className="mt-1 text-xs text-emerald-100/85">
+                    Currently held by <strong>{walletManager?.name || "Trip Admin"}</strong> · Confirmed Contributions + Refunds − Shared Wallet Expenses
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-2.5">
@@ -826,7 +830,19 @@ export default function TripWorkspacePage() {
                     className="inline-flex items-center gap-1.5 rounded-xl bg-white px-4 py-2.5 text-xs font-bold text-emerald-900 shadow-sm min-h-[42px]"
                   >
                     <Plus className="h-4 w-4" />
-                    Add Contribution
+                    Add Money to Pool
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const other = tMembers.find((m) => m.id !== walletManager?.id);
+                      setNextHolderId(other?.id || walletManager?.id || "");
+                      setShowTransferHolder(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-4 py-2.5 text-xs font-bold text-white border border-white/25 min-h-[42px]"
+                  >
+                    <Users className="h-3.5 w-3.5" />
+                    Change Holder
                   </button>
                   <button
                     type="button"
@@ -839,10 +855,46 @@ export default function TripWorkspacePage() {
                 </div>
               </div>
 
+              {/* Who Holds the Common Money Card */}
+              <div className="glass-panel rounded-3xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-center gap-3.5">
+                  <div
+                    className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-sm font-bold text-white shadow-sm"
+                    style={{ background: walletManager?.avatarColor || "#059669" }}
+                  >
+                    {walletManager?.initials || "WM"}
+                  </div>
+                  <div>
+                    <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: "var(--accent)" }}>
+                      Who Holds the Common Money Right Now?
+                    </div>
+                    <div className="font-display text-lg font-bold" style={{ color: "var(--text)" }}>
+                      {walletManager?.name || "Trip Organizer"}
+                    </div>
+                    <div className="text-xs" style={{ color: "var(--text-muted)" }}>
+                      Holding {formatMoney(wallet.availableBalancePaise, trip.currency)} in pooled funds · Also participates normally in all splits
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const other = tMembers.find((m) => m.id !== walletManager?.id);
+                    setNextHolderId(other?.id || walletManager?.id || "");
+                    setShowTransferHolder(true);
+                  }}
+                  className="glass-panel inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold shrink-0 min-h-[42px]"
+                  style={{ color: "var(--accent)" }}
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Transfer Custody
+                </button>
+              </div>
+
               {/* Member Contribution Progress */}
               <div className="glass-panel rounded-3xl p-5 space-y-4">
                 <h3 className="font-display text-base font-bold" style={{ color: "var(--text)" }}>
-                  Individual Contribution Progress
+                  Everyone&apos;s Money in the Common Wallet
                 </h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
                   {memberBalances.map((b) => {
@@ -1806,6 +1858,63 @@ export default function TripWorkspacePage() {
         }}
         userEmail={profile.email}
       />
+
+      <Modal
+        open={showTransferHolder}
+        onClose={() => setShowTransferHolder(false)}
+        title="Transfer Common Wallet Holder"
+        subtitle={`Currently held by ${walletManager?.name || "Admin"} (${formatMoney(wallet.availableBalancePaise, trip.currency)})`}
+        maxWidth="max-w-md"
+      >
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!nextHolderId) return;
+            await transferWalletHolder(trip.id, nextHolderId, holderNote);
+            setHolderNote("");
+            setShowTransferHolder(false);
+          }}
+          className="space-y-4"
+        >
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold" style={{ color: "var(--text-secondary)" }}>
+              Who will hold the common money now?
+            </label>
+            <select
+              value={nextHolderId}
+              onChange={(e) => setNextHolderId(e.target.value)}
+              className="w-full rounded-xl px-3.5 py-2.5 text-sm outline-none min-h-[44px]"
+              style={{ background: "var(--surface-muted)", border: "1px solid var(--border)", color: "var(--text)" }}
+            >
+              {tMembers.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name} {m.isWalletManager ? "(Current Holder)" : ""}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold" style={{ color: "var(--text-secondary)" }}>
+              Handover Note (Optional)
+            </label>
+            <input
+              type="text"
+              value={holderNote}
+              onChange={(e) => setHolderNote(e.target.value)}
+              placeholder="e.g. Sent remaining pool cash/UPI via GPay"
+              className="w-full rounded-xl px-3.5 py-2.5 text-sm outline-none min-h-[44px]"
+              style={{ background: "var(--surface-muted)", border: "1px solid var(--border)", color: "var(--text)" }}
+            />
+          </div>
+          <button
+            type="submit"
+            className="w-full rounded-xl py-3 text-sm font-bold text-white min-h-[46px]"
+            style={{ background: "linear-gradient(135deg, #059669 0%, #0e7490 100%)" }}
+          >
+            Confirm Custody Transfer
+          </button>
+        </form>
+      </Modal>
     </div>
   );
 }
