@@ -95,14 +95,12 @@ export function AnalyticsReportsTab({
 
   const walletTrendData = useMemo(() => {
     const sorted = [...walletTransactions].sort((a, b) => a.occurredAt.localeCompare(b.occurredAt));
-    let running = 0;
-    return sorted.map((t) => {
-      running += t.direction === "inflow" ? t.amountPaise : -t.amountPaise;
-      return {
-        date: formatDateShort(t.occurredAt),
-        balance: fromPaise(running),
-      };
-    });
+    return sorted.reduce<{ date: string; balance: number; runningPaise: number }[]>((acc, t) => {
+      const prev = acc.length > 0 ? acc[acc.length - 1].runningPaise : 0;
+      const next = prev + (t.direction === "inflow" ? t.amountPaise : -t.amountPaise);
+      acc.push({ date: formatDateShort(t.occurredAt), balance: fromPaise(next), runningPaise: next });
+      return acc;
+    }, []);
   }, [walletTransactions]);
 
   const handleCopySummary = () => {

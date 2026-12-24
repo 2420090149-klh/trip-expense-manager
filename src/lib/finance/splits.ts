@@ -39,7 +39,7 @@ function distributeByWeights(
   });
 
   const floorSum = raw.reduce((sum, r) => sum + r.floor, 0);
-  let remainingPaise = totalPaise - floorSum;
+  const remainingPaise = totalPaise - floorSum;
 
   // Sort indices by largest fractional remainder, breaking ties deterministically by memberId
   const order = raw

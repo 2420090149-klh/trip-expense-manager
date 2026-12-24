@@ -1,10 +1,12 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { useTripMate } from "@/components/providers/TripMateStore";
 import { toPaise } from "@/lib/finance/money";
 import type { ContributionStatus, PaymentMethod, Trip, TripMember } from "@/lib/types";
+
+import { validateReceiptFile } from "@/lib/security/file-validation";
 
 export function ContributionModal({
   open,
@@ -17,7 +19,7 @@ export function ContributionModal({
   trip: Trip;
   members: TripMember[];
 }) {
-  const { addContribution } = useTripMate();
+  const { addContribution, pushToast } = useTripMate();
   const [memberId, setMemberId] = useState("");
   const [amount, setAmount] = useState("10000");
   const [status, setStatus] = useState<ContributionStatus>("confirmed");
@@ -28,15 +30,17 @@ export function ContributionModal({
   const [proofUrl, setProofUrl] = useState<string | undefined>(undefined);
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    if (open && members.length > 0) {
-      setMemberId((prev) => prev || members[0].id);
-    }
-  }, [open, members]);
+  const effectiveMemberId = memberId || members[0]?.id || "";
 
   const handleProofUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    const validation = validateReceiptFile(file);
+    if (!validation.valid) {
+      pushToast(validation.error || "Invalid payment proof file.", "error");
+      e.target.value = "";
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === "string") setProofUrl(reader.result);
@@ -47,12 +51,12 @@ export function ContributionModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const amtPaise = toPaise(amount);
-    if (!memberId || amtPaise <= 0) return;
+    if (!effectiveMemberId || amtPaise <= 0) return;
     setSaving(true);
     try {
       await addContribution({
         tripId: trip.id,
-        memberId,
+        memberId: effectiveMemberId,
         amountPaise: amtPaise,
         status,
         isAdditional,

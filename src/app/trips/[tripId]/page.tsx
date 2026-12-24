@@ -36,6 +36,7 @@ import { BrandMark } from "@/components/ui/BrandMark";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { SyncStatusPill } from "@/components/ui/SyncStatusPill";
 import { Modal } from "@/components/ui/Modal";
+import { LogoutConfirmModal } from "@/components/ui/LogoutConfirmModal";
 import { AnimatedMoney } from "@/components/ui/AnimatedCounter";
 import { AddExpenseModal } from "@/components/trip/AddExpenseModal";
 import { ContributionModal } from "@/components/trip/ContributionModal";
@@ -135,6 +136,7 @@ export default function TripWorkspacePage() {
   const [showWalletAdj, setShowWalletAdj] = useState(false);
   const [showAddMember, setShowAddMember] = useState(false);
   const [settleTarget, setSettleTarget] = useState<SimplifiedDebt | null>(null);
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
   // Filters for expenses tab
   const [searchQuery, setSearchQuery] = useState("");
@@ -171,10 +173,11 @@ export default function TripWorkspacePage() {
   }, [ready, profile, router]);
 
   useEffect(() => {
-    if (profile) {
+    if (!profile) return;
+    queueMicrotask(() => {
       setEditName(profile.fullName);
       setEditCurrency(profile.preferredCurrency || "INR");
-    }
+    });
   }, [profile]);
 
   const trip = useMemo(() => trips.find((t) => t.id === tripId), [trips, tripId]);
@@ -430,14 +433,11 @@ export default function TripWorkspacePage() {
               <ThemeToggle compact />
               <button
                 type="button"
-                onClick={async () => {
-                  await signOut();
-                  router.replace("/auth");
-                }}
+                onClick={() => setShowLogoutConfirm(true)}
                 className="glass-panel inline-flex h-10 items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold transition-colors hover:bg-rose-500/10"
                 style={{ color: "var(--coral)" }}
-                title="Sign out"
-                aria-label="Sign out"
+                title="Log out"
+                aria-label="Log out"
               >
                 <LogOut className="h-4 w-4" />
               </button>
@@ -475,14 +475,11 @@ export default function TripWorkspacePage() {
             <ThemeToggle compact />
             <button
               type="button"
-              onClick={async () => {
-                await signOut();
-                router.replace("/auth");
-              }}
+              onClick={() => setShowLogoutConfirm(true)}
               className="glass-panel inline-flex h-10 w-10 items-center justify-center rounded-xl transition-colors hover:bg-rose-500/10"
               style={{ color: "var(--coral)" }}
-              title="Sign out"
-              aria-label="Sign out"
+              title="Log out"
+              aria-label="Log out"
             >
               <LogOut className="h-4 w-4" />
             </button>
@@ -1548,14 +1545,39 @@ export default function TripWorkspacePage() {
                   </button>
                   <button
                     type="button"
-                    onClick={async () => {
-                      await signOut();
-                      router.replace("/auth");
+                    onClick={() => {
+                      const backup = {
+                        exportedAt: new Date().toISOString(),
+                        profile,
+                        trip,
+                        members: tMembers,
+                        contributions: tContribs,
+                        expenses: tExpenses,
+                        walletTransactions: tWalletTxs,
+                        settlements: tSettlements,
+                        activityLogs: tLogs,
+                      };
+                      const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement("a");
+                      a.href = url;
+                      a.download = `${trip.name.toLowerCase().replace(/\s+/g, "-")}-backup.json`;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                      pushToast("Trip backup JSON downloaded", "success");
                     }}
+                    className="glass-panel inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-semibold min-h-[42px]"
+                    style={{ color: "var(--accent)" }}
+                  >
+                    Export Backup JSON
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowLogoutConfirm(true)}
                     className="inline-flex items-center gap-1.5 rounded-xl bg-rose-500/15 px-4 py-2.5 text-xs font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-500/25 min-h-[42px]"
                   >
                     <LogOut className="h-3.5 w-3.5" />
-                    Sign Out
+                    Log Out
                   </button>
                 </div>
               </div>
@@ -1774,6 +1796,16 @@ export default function TripWorkspacePage() {
           </button>
         </form>
       </Modal>
+
+      <LogoutConfirmModal
+        open={showLogoutConfirm}
+        onClose={() => setShowLogoutConfirm(false)}
+        onConfirm={async () => {
+          await signOut();
+          router.replace("/auth");
+        }}
+        userEmail={profile.email}
+      />
     </div>
   );
 }

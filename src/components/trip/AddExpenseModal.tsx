@@ -67,32 +67,34 @@ export function AddExpenseModal({
 
   useEffect(() => {
     if (!open) return;
-    setTitle(prefill?.title ?? "");
-    setAmount(prefill?.amount ?? "");
-    setDate(prefill?.date ?? new Date().toISOString().slice(0, 10));
-    setNotes(prefill?.notes ?? "");
-    const allIds = members.map((m) => m.id);
-    setParticipantIds(allIds);
-    const defaultPayer = members.find((m) => m.isWalletManager)?.id || allIds[0] || "";
-    setPaidByMemberId(defaultPayer);
-    setIndividualMemberId(allIds[0] || "");
-    const equalPct = allIds.length > 0 ? (100 / allIds.length).toFixed(2) : "0";
-    const initialPct: Record<string, string> = {};
-    const initialShares: Record<string, string> = {};
-    const initialUnequal: Record<string, string> = {};
-    const initialPayers: Record<string, string> = {};
-    for (const id of allIds) {
-      initialPct[id] = equalPct;
-      initialShares[id] = "1";
-      initialUnequal[id] = "";
-      initialPayers[id] = "";
-    }
-    setPctInputs(initialPct);
-    setShareInputs(initialShares);
-    setUnequalInputs(initialUnequal);
-    setPayerInputs(initialPayers);
-    setPaymentSource("shared_wallet");
-    setSplitMethod("equal");
+    queueMicrotask(() => {
+      setTitle(prefill?.title ?? "");
+      setAmount(prefill?.amount ?? "");
+      setDate(prefill?.date ?? new Date().toISOString().slice(0, 10));
+      setNotes(prefill?.notes ?? "");
+      const allIds = members.map((m) => m.id);
+      setParticipantIds(allIds);
+      const defaultPayer = members.find((m) => m.isWalletManager)?.id || allIds[0] || "";
+      setPaidByMemberId(defaultPayer);
+      setIndividualMemberId(allIds[0] || "");
+      const equalPct = allIds.length > 0 ? (100 / allIds.length).toFixed(2) : "0";
+      const initialPct: Record<string, string> = {};
+      const initialShares: Record<string, string> = {};
+      const initialUnequal: Record<string, string> = {};
+      const initialPayers: Record<string, string> = {};
+      for (const id of allIds) {
+        initialPct[id] = equalPct;
+        initialShares[id] = "1";
+        initialUnequal[id] = "";
+        initialPayers[id] = "";
+      }
+      setPctInputs(initialPct);
+      setShareInputs(initialShares);
+      setUnequalInputs(initialUnequal);
+      setPayerInputs(initialPayers);
+      setPaymentSource("shared_wallet");
+      setSplitMethod("equal");
+    });
   }, [open, members, prefill]);
 
   const totalPaise = useMemo(() => toPaise(amount), [amount]);

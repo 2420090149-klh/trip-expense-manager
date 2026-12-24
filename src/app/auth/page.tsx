@@ -72,15 +72,10 @@ function AuthContent() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(() => searchParams.get("error"));
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [showSetupGuide, setShowSetupGuide] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
-
-  useEffect(() => {
-    const err = searchParams.get("error");
-    if (err) setErrorMsg(err);
-  }, [searchParams]);
 
   useEffect(() => {
     if (ready && profile) {

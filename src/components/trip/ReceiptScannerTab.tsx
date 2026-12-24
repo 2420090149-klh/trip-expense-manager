@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useTripMate } from "@/components/providers/TripMateStore";
 import { parseReceiptOcrText } from "@/lib/ocr/receipt-parser";
+import { validateReceiptFile } from "@/lib/security/file-validation";
 import { formatMoney, fromPaise, toPaise } from "@/lib/finance/money";
 import type { Receipt, Trip } from "@/lib/types";
 
@@ -52,7 +53,14 @@ export function ReceiptScannerTab({
     const file = e.target.files?.[0];
     if (!file) return;
 
-    setFileName(file.name);
+    const validation = validateReceiptFile(file);
+    if (!validation.valid) {
+      pushToast(validation.error || "Invalid receipt file.", "error");
+      e.target.value = "";
+      return;
+    }
+
+    setFileName(validation.sanitizedFileName);
     setMimeType(file.type || "image/jpeg");
 
     const dataUrl = await new Promise<string>((resolve) => {

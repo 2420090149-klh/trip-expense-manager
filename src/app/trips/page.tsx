@@ -22,6 +22,7 @@ import { BrandMark } from "@/components/ui/BrandMark";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { SyncStatusPill } from "@/components/ui/SyncStatusPill";
 import { Modal } from "@/components/ui/Modal";
+import { LogoutConfirmModal } from "@/components/ui/LogoutConfirmModal";
 import { useTripMate } from "@/components/providers/TripMateStore";
 import { computeWalletSummary, scopeTripData } from "@/lib/finance/ledger";
 import { formatMoney, toPaise } from "@/lib/finance/money";
@@ -57,6 +58,7 @@ export default function MyTripsPage() {
   const [showCreate, setShowCreate] = useState(false);
   const [showJoin, setShowJoin] = useState(false);
   const [showNotifs, setShowNotifs] = useState(false);
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
   // Create Trip Form
   const [tripName, setTripName] = useState("");
@@ -202,13 +204,13 @@ export default function MyTripsPage() {
 
             <button
               type="button"
-              onClick={handleLogout}
-              className="glass-panel inline-flex h-10 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition-transform active:scale-95"
-              style={{ color: "var(--text-secondary)" }}
-              title="Sign Out"
+              onClick={() => setShowLogoutConfirm(true)}
+              className="glass-panel inline-flex h-10 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition-transform active:scale-95 hover:bg-rose-500/10"
+              style={{ color: "var(--coral)" }}
+              title="Log Out"
             >
               <LogOut className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Sign out</span>
+              <span className="hidden sm:inline">Log out</span>
             </button>
           </div>
         </div>
@@ -792,6 +794,13 @@ export default function MyTripsPage() {
           )}
         </div>
       </Modal>
+
+      <LogoutConfirmModal
+        open={showLogoutConfirm}
+        onClose={() => setShowLogoutConfirm(false)}
+        onConfirm={handleLogout}
+        userEmail={profile.email}
+      />
     </div>
   );
 }

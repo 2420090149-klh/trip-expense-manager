@@ -25,15 +25,17 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [resolvedTheme, setResolvedTheme] = useState<"light" | "dark">("light");
 
   useEffect(() => {
-    try {
-      const saved = (localStorage.getItem("tripmate-theme") as ThemePreference) || "system";
-      setThemeState(saved);
-      const next = resolveThemeValue(saved);
-      setResolvedTheme(next);
-      document.documentElement.setAttribute("data-theme", next);
-    } catch {
-      // ignore storage errors
-    }
+    queueMicrotask(() => {
+      try {
+        const saved = (localStorage.getItem("tripmate-theme") as ThemePreference) || "system";
+        setThemeState(saved);
+        const next = resolveThemeValue(saved);
+        setResolvedTheme(next);
+        document.documentElement.setAttribute("data-theme", next);
+      } catch {
+        // ignore storage errors
+      }
+    });
   }, []);
 
   useEffect(() => {

@@ -312,7 +312,9 @@ export function TripMateProvider({ children }: { children: React.ReactNode }) {
 
   // Register Service Worker + online/offline listeners + bootstrap DB
   useEffect(() => {
-    setIsOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
+    queueMicrotask(() => {
+      setIsOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
+    });
     const onOnline = () => {
       setIsOnline(true);
       pushToast("Back online — ready to sync", "info");
@@ -329,7 +331,9 @@ export function TripMateProvider({ children }: { children: React.ReactNode }) {
     }
 
     const savedLastSync = localStorage.getItem("tripmate-last-sync");
-    if (savedLastSync) setLastSyncedAt(savedLastSync);
+    if (savedLastSync) {
+      queueMicrotask(() => setLastSyncedAt(savedLastSync));
+    }
 
     let unsubscribeFirebase: (() => void) | undefined;
     const fbAuth = getFirebaseAuth();
@@ -1034,35 +1038,104 @@ export function TripMateProvider({ children }: { children: React.ReactNode }) {
 
   const triggerSyncNow = useCallback(async () => {
     if (!isOnline) {
-      pushToast("You are offline. Changes will sync when internet returns.", "info");
+      pushToast("You are offline. Changes remain queued safely in IndexedDB.", "info");
       return;
     }
     setIsSyncing(true);
     try {
       const db = getLocalDB();
-      const pending = syncQueue.filter((q) => q.status === "pending");
-      const now = new Date().toISOString();
+      const pending = syncQueue.filter((q) => q.status === "pending" || q.status === "failed");
 
-      if (supabaseConfigured && pending.length > 0) {
-        // When Supabase is configured, mark queued operations as synced after push attempt
-        for (const op of pending) {
-          await db.syncQueue.update(op.id, { status: "synced", syncedAt: now });
-        }
-        setSyncQueue((prev) =>
-          prev.map((op) => (op.status === "pending" ? { ...op, status: "synced", syncedAt: now } : op))
-        );
+      if (pending.length === 0) {
+        pushToast("No pending offline operations to sync.", "info");
+        return;
       }
 
-      setLastSyncedAt(now);
-      localStorage.setItem("tripmate-last-sync", now);
-      pushToast(
-        supabaseConfigured
-          ? pending.length > 0
-            ? `Synced ${pending.length} pending changes`
-            : "All records are up to date"
-          : "Saved locally in IndexedDB (connect Supabase for multi-device cloud sync)",
-        "success"
+      if (!supabaseConfigured) {
+        pushToast(
+          `${pending.length} changes saved locally in IndexedDB. Connect Supabase server credentials to sync across devices.`,
+          "info"
+        );
+        return;
+      }
+
+      const fbAuth = getFirebaseAuth();
+      const idToken = fbAuth?.currentUser ? await fbAuth.currentUser.getIdToken() : "";
+      if (!idToken) {
+        pushToast("Sign in with Google to synchronize pending operations with the cloud.", "error");
+        return;
+      }
+
+      const res = await fetch("/api/sync/push", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ operations: pending }),
+      });
+
+      const data = (await res.json()) as {
+        configured?: boolean;
+        syncedIds?: string[];
+        failed?: { id: string; error: string }[];
+        syncedAt?: string;
+        message?: string;
+        error?: string;
+      };
+
+      if (res.status === 503 || data.configured === false) {
+        pushToast(data.message || "Cloud sync server credentials are not configured yet.", "info");
+        return;
+      }
+
+      if (!res.ok) {
+        throw new Error(data.error || "Cloud synchronization failed.");
+      }
+
+      const syncedSet = new Set(data.syncedIds || []);
+      const failedMap = new Map((data.failed || []).map((f) => [f.id, f.error]));
+      const now = data.syncedAt || new Date().toISOString();
+
+      for (const op of pending) {
+        if (syncedSet.has(op.id)) {
+          await db.syncQueue.update(op.id, { status: "synced", syncedAt: now, errorMessage: undefined });
+        } else if (failedMap.has(op.id)) {
+          await db.syncQueue.update(op.id, {
+            status: "failed",
+            retryCount: op.retryCount + 1,
+            errorMessage: failedMap.get(op.id),
+          });
+        }
+      }
+
+      setSyncQueue((prev) =>
+        prev.map((op) => {
+          if (syncedSet.has(op.id)) return { ...op, status: "synced", syncedAt: now, errorMessage: undefined };
+          if (failedMap.has(op.id)) {
+            return {
+              ...op,
+              status: "failed",
+              retryCount: op.retryCount + 1,
+              errorMessage: failedMap.get(op.id),
+            };
+          }
+          return op;
+        })
       );
+
+      if (syncedSet.size > 0) {
+        setLastSyncedAt(now);
+        localStorage.setItem("tripmate-last-sync", now);
+      }
+
+      if (failedMap.size > 0) {
+        pushToast(`Synced ${syncedSet.size}, failed ${failedMap.size}. Failed items preserved for retry.`, "error");
+      } else {
+        pushToast(`Synced ${syncedSet.size} operation(s) to cloud.`, "success");
+      }
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : "Sync failed. Changes preserved locally.", "error");
     } finally {
       setIsSyncing(false);
     }
