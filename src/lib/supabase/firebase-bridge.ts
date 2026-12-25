@@ -41,7 +41,12 @@ export function formatSupabaseError(err: unknown, serviceKey: string, supabaseUr
     } catch {
       host = supabaseUrl || "invalid-url";
     }
-    return `Supabase (${host}) rejected SUPABASE_SERVICE_ROLE_KEY (${kind}, len ${serviceKey.length}). Verify NEXT_PUBLIC_SUPABASE_URL matches voclqubnrmqdohxorqxy.supabase.co, or use the legacy service_role key (eyJ...) and redeploy.`;
+    const stage = raw.includes("[REST]")
+      ? "[REST] "
+      : raw.includes("[Auth Admin]")
+      ? "[Auth Admin] "
+      : "";
+    return `${stage}Supabase (${host}) rejected SUPABASE_SERVICE_ROLE_KEY (${kind}, len ${serviceKey.length}). Replace it in Vercel with the legacy service_role key (eyJ...) from voclqubnrmqdohxorqxy and redeploy.`;
   }
   return raw;
 }
@@ -70,11 +75,15 @@ export async function ensureProfileForFirebaseUser(
     fallbackName?.trim() || verified.name?.trim() || email.split("@")[0] || "Traveler";
 
   // 1. Check by firebase_uid
-  const { data: byUid } = await admin
+  const { data: byUid, error: byUidErr } = await admin
     .from("profiles")
     .select("id, full_name, email")
     .eq("firebase_uid", verified.uid)
     .maybeSingle();
+
+  if (byUidErr) {
+    throw new Error(`[REST] ${byUidErr.message}`);
+  }
 
   if (byUid?.id) {
     return {
@@ -118,7 +127,7 @@ export async function ensureProfileForFirebaseUser(
     const { data: listData } = await admin.auth.admin.listUsers({ perPage: 200 });
     const existingAuth = listData?.users?.find((u) => u.email?.toLowerCase() === email);
     if (!existingAuth?.id) {
-      throw new Error(authErr?.message || "Could not provision Supabase user for Firebase login.");
+      throw new Error(`[Auth Admin] ${authErr?.message || "Could not provision Supabase user for Firebase login."}`);
     }
     const { error: upsertErr } = await admin.from("profiles").upsert(
       {
