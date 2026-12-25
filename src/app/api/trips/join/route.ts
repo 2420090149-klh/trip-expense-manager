@@ -199,7 +199,7 @@ export async function POST(request: Request) {
       {
         configured: true,
         ok: false,
-        message: formatSupabaseError(err, serviceRoleKey),
+        message: formatSupabaseError(err, serviceRoleKey, supabaseUrl),
       },
       { status: 500 }
     );

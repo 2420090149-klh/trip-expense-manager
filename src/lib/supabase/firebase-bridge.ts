@@ -18,7 +18,7 @@ export function getServerSupabaseEnv(): { url: string; serviceKey: string } | nu
   return { url, serviceKey };
 }
 
-export function formatSupabaseError(err: unknown, serviceKey: string): string {
+export function formatSupabaseError(err: unknown, serviceKey: string, supabaseUrl?: string): string {
   const raw = err instanceof Error ? err.message : "Supabase request failed.";
   if (/invalid api key/i.test(raw)) {
     const kind = serviceKey.startsWith("sb_publishable_")
@@ -28,7 +28,13 @@ export function formatSupabaseError(err: unknown, serviceKey: string): string {
       : serviceKey.startsWith("eyJ")
       ? "legacy JWT (eyJ...)"
       : "unrecognized format";
-    return `Supabase rejected SUPABASE_SERVICE_ROLE_KEY (${kind}, length ${serviceKey.length}). Update it in Vercel and redeploy.`;
+    let host = "unknown-host";
+    try {
+      if (supabaseUrl) host = new URL(supabaseUrl).host;
+    } catch {
+      host = supabaseUrl || "invalid-url";
+    }
+    return `Supabase (${host}) rejected SUPABASE_SERVICE_ROLE_KEY (${kind}, len ${serviceKey.length}). Verify NEXT_PUBLIC_SUPABASE_URL matches voclqubnrmqdohxorqxy.supabase.co, or use the legacy service_role key (eyJ...) and redeploy.`;
   }
   return raw;
 }

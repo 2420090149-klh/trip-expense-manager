@@ -81,12 +81,13 @@ export async function POST(request: Request) {
   try {
     profile = await ensureProfileForFirebaseUser(admin, verified);
   } catch (err) {
+    const formatted = formatSupabaseError(err, serviceRoleKey, supabaseUrl);
     return NextResponse.json(
       {
         configured: true,
-        error: formatSupabaseError(err, serviceRoleKey),
+        error: formatted,
         syncedIds: [],
-        failed: operations.map((op) => ({ id: op.id, error: formatSupabaseError(err, serviceRoleKey) })),
+        failed: operations.map((op) => ({ id: op.id, error: formatted })),
       },
       { status: 500 }
     );
