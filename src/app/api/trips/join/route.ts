@@ -1,7 +1,11 @@
 import { NextResponse } from "next/server";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { verifyFirebaseIdToken } from "@/lib/firebase/verify-id-token";
-import { ensureProfileForFirebaseUser } from "@/lib/supabase/firebase-bridge";
+import {
+  ensureProfileForFirebaseUser,
+  formatSupabaseError,
+  getServerSupabaseEnv,
+} from "@/lib/supabase/firebase-bridge";
 import appletConfig from "../../../../../firebase-applet-config.json";
 
 const FIREBASE_PROJECT_ID =
@@ -53,12 +57,11 @@ async function findTripByCodeOrToken(
  * Allows /join/[token] on any phone to display the destination & organizer before signing in.
  */
 export async function GET(request: Request) {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-
-  if (!supabaseUrl || !serviceRoleKey || supabaseUrl.includes("your-project-ref")) {
+  const env = getServerSupabaseEnv();
+  if (!env) {
     return NextResponse.json({ configured: false, ok: false }, { status: 503 });
   }
+  const { url: supabaseUrl, serviceKey: serviceRoleKey } = env;
 
   const { searchParams } = new URL(request.url);
   const rawToken = (searchParams.get("token") || "").trim();
@@ -115,10 +118,8 @@ export async function GET(request: Request) {
  * by 6-character invitation code or secure invitation token.
  */
 export async function POST(request: Request) {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-
-  if (!supabaseUrl || !serviceRoleKey || supabaseUrl.includes("your-project-ref")) {
+  const env = getServerSupabaseEnv();
+  if (!env) {
     return NextResponse.json(
       {
         configured: false,
@@ -129,6 +130,7 @@ export async function POST(request: Request) {
       { status: 503 }
     );
   }
+  const { url: supabaseUrl, serviceKey: serviceRoleKey } = env;
 
   const authHeader = request.headers.get("authorization") || "";
   const idToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
@@ -197,7 +199,7 @@ export async function POST(request: Request) {
       {
         configured: true,
         ok: false,
-        message: err instanceof Error ? err.message : "Could not initialize user profile.",
+        message: formatSupabaseError(err, serviceRoleKey),
       },
       { status: 500 }
     );

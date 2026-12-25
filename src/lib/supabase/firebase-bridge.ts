@@ -4,6 +4,35 @@ import type { VerifiedFirebaseToken } from "@/lib/firebase/verify-id-token";
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+export function getServerSupabaseEnv(): { url: string; serviceKey: string } | null {
+  const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || "")
+    .trim()
+    .replace(/^["']|["']$/g, "")
+    .replace(/\/+$/, "");
+  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || "")
+    .trim()
+    .replace(/^["']|["']$/g, "");
+  if (!url || !serviceKey || url.includes("your-project-ref")) {
+    return null;
+  }
+  return { url, serviceKey };
+}
+
+export function formatSupabaseError(err: unknown, serviceKey: string): string {
+  const raw = err instanceof Error ? err.message : "Supabase request failed.";
+  if (/invalid api key/i.test(raw)) {
+    const kind = serviceKey.startsWith("sb_publishable_")
+      ? "sb_publishable_ (wrong key — use secret/service_role)"
+      : serviceKey.startsWith("sb_secret_")
+      ? "sb_secret_"
+      : serviceKey.startsWith("eyJ")
+      ? "legacy JWT (eyJ...)"
+      : "unrecognized format";
+    return `Supabase rejected SUPABASE_SERVICE_ROLE_KEY (${kind}, length ${serviceKey.length}). Update it in Vercel and redeploy.`;
+  }
+  return raw;
+}
+
 /**
  * Converts any string ID (like "trip_1a2b3c4d5e6f") into a deterministic, valid UUID.
  * Already-valid UUIDs are returned unchanged.

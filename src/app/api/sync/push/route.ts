@@ -1,7 +1,12 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { verifyFirebaseIdToken } from "@/lib/firebase/verify-id-token";
-import { ensureProfileForFirebaseUser, toUuid } from "@/lib/supabase/firebase-bridge";
+import {
+  ensureProfileForFirebaseUser,
+  formatSupabaseError,
+  getServerSupabaseEnv,
+  toUuid,
+} from "@/lib/supabase/firebase-bridge";
 import appletConfig from "../../../../../firebase-applet-config.json";
 
 const FIREBASE_PROJECT_ID =
@@ -25,10 +30,8 @@ interface PushOperation {
  * 4. Records idempotent sync_operations audit row.
  */
 export async function POST(request: Request) {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-
-  if (!supabaseUrl || !serviceRoleKey || supabaseUrl.includes("your-project-ref")) {
+  const env = getServerSupabaseEnv();
+  if (!env) {
     return NextResponse.json(
       {
         configured: false,
@@ -40,6 +43,7 @@ export async function POST(request: Request) {
       { status: 503 }
     );
   }
+  const { url: supabaseUrl, serviceKey: serviceRoleKey } = env;
 
   const authHeader = request.headers.get("authorization") || "";
   const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
@@ -80,9 +84,9 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         configured: true,
-        error: err instanceof Error ? err.message : "Failed to initialize cloud profile.",
+        error: formatSupabaseError(err, serviceRoleKey),
         syncedIds: [],
-        failed: operations.map((op) => ({ id: op.id, error: "Profile bridge failed" })),
+        failed: operations.map((op) => ({ id: op.id, error: formatSupabaseError(err, serviceRoleKey) })),
       },
       { status: 500 }
     );
