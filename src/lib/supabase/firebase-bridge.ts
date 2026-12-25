@@ -4,15 +4,22 @@ import type { VerifiedFirebaseToken } from "@/lib/firebase/verify-id-token";
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+const DEFAULT_SUPABASE_URL = "https://voclqubnrmqdohxorqxy.supabase.co";
+const LEGACY_WRONG_HOST = "kgitkwmunvqszorlswcz.supabase.co";
+
 export function getServerSupabaseEnv(): { url: string; serviceKey: string } | null {
-  const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || "")
+  const rawUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || "")
     .trim()
     .replace(/^["']|["']$/g, "")
     .replace(/\/+$/, "");
+  const url =
+    !rawUrl || rawUrl.includes("your-project-ref") || rawUrl.includes(LEGACY_WRONG_HOST)
+      ? DEFAULT_SUPABASE_URL
+      : rawUrl;
   const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || "")
     .trim()
     .replace(/^["']|["']$/g, "");
-  if (!url || !serviceKey || url.includes("your-project-ref")) {
+  if (!serviceKey) {
     return null;
   }
   return { url, serviceKey };
