@@ -306,7 +306,7 @@ export default function TripWorkspacePage() {
         <Link
           href="/trips"
           className="inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold text-white"
-          style={{ background: "linear-gradient(135deg, #059669 0%, #0e7490 100%)" }}
+          style={{ background: "linear-gradient(135deg, #0b5d44 0%, #0d6e51 55%, #0a4d3b 100%)", border: "1px solid rgba(212, 175, 106, 0.28)" }}
         >
           <ArrowLeft className="h-4 w-4" />
           Back to My Trips
@@ -466,7 +466,7 @@ export default function TripWorkspacePage() {
               setShowAddExpense(true);
             }}
             className="flex w-full items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-bold text-white shadow-md transition-all hover:opacity-95 min-h-[44px]"
-            style={{ background: "linear-gradient(135deg, #059669 0%, #0e7490 100%)" }}
+            style={{ background: "linear-gradient(135deg, #0b5d44 0%, #0d6e51 55%, #0a4d3b 100%)", border: "1px solid rgba(212, 175, 106, 0.28)" }}
           >
             <Plus className="h-4 w-4" />
             Add Expense
@@ -620,15 +620,19 @@ export default function TripWorkspacePage() {
                           setExpensePrefill(null);
                           setShowAddExpense(true);
                         }}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-400 min-h-[38px]"
+                        className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold text-white shadow-md transition-all hover:opacity-95 min-h-[40px]"
+                        style={{
+                          background: "linear-gradient(135deg, #0b5d44 0%, #0d6e51 100%)",
+                          border: "1px solid rgba(212, 175, 106, 0.45)",
+                        }}
                       >
-                        <Plus className="h-3.5 w-3.5" />
+                        <Plus className="h-3.5 w-3.5" style={{ color: "#E8D2A4" }} />
                         Add Expense
                       </button>
                       <button
                         type="button"
                         onClick={() => setShowContribution(true)}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-4 py-2 text-xs font-bold text-white backdrop-blur-md border border-white/20 hover:bg-white/25 min-h-[38px]"
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-4 py-2 text-xs font-bold text-white backdrop-blur-md border border-white/20 hover:bg-white/25 min-h-[40px]"
                       >
                         <Wallet className="h-3.5 w-3.5" />
                         Contribute
@@ -636,7 +640,7 @@ export default function TripWorkspacePage() {
                       <button
                         type="button"
                         onClick={() => setTab("receipts")}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-4 py-2 text-xs font-bold text-white backdrop-blur-md border border-white/20 hover:bg-white/25 min-h-[38px]"
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-4 py-2 text-xs font-bold text-white backdrop-blur-md border border-white/20 hover:bg-white/25 min-h-[40px]"
                       >
                         <ScanLine className="h-3.5 w-3.5" />
                         Scan Receipt
@@ -649,18 +653,21 @@ export default function TripWorkspacePage() {
                 <div className="wallet-surface xl:col-span-5 rounded-3xl p-6 text-white flex flex-col justify-between gap-4">
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <div className="text-xs font-semibold uppercase tracking-wider text-emerald-200">
+                      <div className="text-[11px] font-semibold uppercase tracking-[0.14em]" style={{ color: "#E8D2A4" }}>
                         Shared Trip Wallet
                       </div>
-                      <div className="mt-1 font-display text-3xl sm:text-4xl font-bold tracking-tight">
+                      <div className="mt-1 font-display text-3xl sm:text-4xl font-bold tracking-tight tabular-nums">
                         <AnimatedMoney paise={wallet.availableBalancePaise} currency={trip.currency} />
                       </div>
-                      <div className="mt-1 text-xs text-emerald-100/80">
+                      <div className="mt-1 text-xs text-white/75">
                         Available pooled balance
                       </div>
                     </div>
-                    <div className="rounded-2xl bg-white/15 p-2.5 backdrop-blur-md">
-                      <Wallet className="h-5 w-5 text-emerald-200" />
+                    <div
+                      className="rounded-2xl p-2.5 backdrop-blur-md border"
+                      style={{ background: "rgba(255, 255, 255, 0.08)", borderColor: "rgba(212, 175, 106, 0.35)" }}
+                    >
+                      <Wallet className="h-5 w-5" style={{ color: "#E8D2A4" }} />
                     </div>
                   </div>
 
@@ -1297,7 +1304,7 @@ export default function TripWorkspacePage() {
                     setShowAddExpense(true);
                   }}
                   className="inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold text-white min-h-[42px] shrink-0"
-                  style={{ background: "linear-gradient(135deg, #059669 0%, #0e7490 100%)" }}
+                  style={{ background: "linear-gradient(135deg, #0b5d44 0%, #0d6e51 55%, #0a4d3b 100%)", border: "1px solid rgba(212, 175, 106, 0.28)" }}
                 >
                   <Plus className="h-4 w-4" />
                   Add Expense
@@ -1416,7 +1423,7 @@ export default function TripWorkspacePage() {
                     type="button"
                     onClick={() => setShowAddMember(true)}
                     className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold text-white min-h-[44px]"
-                    style={{ background: "linear-gradient(135deg, #059669 0%, #0e7490 100%)" }}
+                    style={{ background: "linear-gradient(135deg, #0b5d44 0%, #0d6e51 55%, #0a4d3b 100%)", border: "1px solid rgba(212, 175, 106, 0.28)" }}
                   >
                     <UserPlus className="h-4 w-4" />
                     Add Member
@@ -1747,7 +1754,7 @@ export default function TripWorkspacePage() {
                   type="button"
                   onClick={() => updateProfile({ fullName: editName, preferredCurrency: editCurrency })}
                   className="rounded-xl px-5 py-2.5 text-xs font-bold text-white min-h-[42px]"
-                  style={{ background: "linear-gradient(135deg, #059669 0%, #0e7490 100%)" }}
+                  style={{ background: "linear-gradient(135deg, #0b5d44 0%, #0d6e51 55%, #0a4d3b 100%)", border: "1px solid rgba(212, 175, 106, 0.28)" }}
                 >
                   Save Profile
                 </button>
@@ -1871,7 +1878,7 @@ export default function TripWorkspacePage() {
           setShowAddExpense(true);
         }}
         className="fixed bottom-20 right-4 z-40 flex h-14 w-14 items-center justify-center rounded-full text-white shadow-xl transition-transform active:scale-95 lg:hidden"
-        style={{ background: "linear-gradient(135deg, #059669 0%, #0e7490 100%)" }}
+        style={{ background: "linear-gradient(135deg, #0b5d44 0%, #0d6e51 55%, #0a4d3b 100%)", border: "1px solid rgba(212, 175, 106, 0.28)" }}
         aria-label="Add expense"
       >
         <Plus className="h-6 w-6" />
@@ -1983,7 +1990,7 @@ export default function TripWorkspacePage() {
           <button
             type="submit"
             className="w-full rounded-xl py-3 text-sm font-bold text-white min-h-[46px]"
-            style={{ background: "linear-gradient(135deg, #059669 0%, #0e7490 100%)" }}
+            style={{ background: "linear-gradient(135deg, #0b5d44 0%, #0d6e51 55%, #0a4d3b 100%)", border: "1px solid rgba(212, 175, 106, 0.28)" }}
           >
             Save Ledger Entry
           </button>
@@ -2027,7 +2034,7 @@ export default function TripWorkspacePage() {
           <button
             type="submit"
             className="w-full rounded-xl py-3 text-sm font-bold text-white min-h-[46px]"
-            style={{ background: "linear-gradient(135deg, #059669 0%, #0e7490 100%)" }}
+            style={{ background: "linear-gradient(135deg, #0b5d44 0%, #0d6e51 55%, #0a4d3b 100%)", border: "1px solid rgba(212, 175, 106, 0.28)" }}
           >
             Add Member
           </button>
@@ -2068,7 +2075,7 @@ export default function TripWorkspacePage() {
           <button
             type="submit"
             className="w-full rounded-xl py-3 text-sm font-bold text-white min-h-[46px]"
-            style={{ background: "linear-gradient(135deg, #059669 0%, #0e7490 100%)" }}
+            style={{ background: "linear-gradient(135deg, #0b5d44 0%, #0d6e51 55%, #0a4d3b 100%)", border: "1px solid rgba(212, 175, 106, 0.28)" }}
           >
             Confirm Settlement
           </button>
@@ -2171,7 +2178,7 @@ export default function TripWorkspacePage() {
           <button
             type="submit"
             className="w-full rounded-xl py-3 text-sm font-bold text-white min-h-[46px]"
-            style={{ background: "linear-gradient(135deg, #059669 0%, #0e7490 100%)" }}
+            style={{ background: "linear-gradient(135deg, #0b5d44 0%, #0d6e51 55%, #0a4d3b 100%)", border: "1px solid rgba(212, 175, 106, 0.28)" }}
           >
             Confirm Custody Transfer
           </button>
@@ -2229,7 +2236,7 @@ export default function TripWorkspacePage() {
           <button
             type="submit"
             className="w-full rounded-xl py-3 text-sm font-bold text-white min-h-[46px]"
-            style={{ background: "linear-gradient(135deg, #059669 0%, #0e7490 100%)" }}
+            style={{ background: "linear-gradient(135deg, #0b5d44 0%, #0d6e51 55%, #0a4d3b 100%)", border: "1px solid rgba(212, 175, 106, 0.28)" }}
           >
             Confirm Deposit to Common Wallet
           </button>

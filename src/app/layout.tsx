@@ -3,7 +3,7 @@ import "./globals.css";
 import { AppProviders } from "@/components/providers/AppProviders";
 
 export const metadata: Metadata = {
-  title: "Trip Expense Manager — Group Travel Expense & Shared Wallet",
+  title: "TripMate — Group Travel Expense & Shared Wallet",
   description:
     "Travel Together. Spend Smarter. Settle Easier. Manage shared trip wallets, split expenses seven ways, scan receipts, and settle up offline or online.",
   manifest: "/manifest.json",
@@ -30,8 +30,8 @@ export const viewport: Viewport = {
   initialScale: 1,
   viewportFit: "cover",
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f6f7f4" },
-    { media: "(prefers-color-scheme: dark)", color: "#050b14" },
+    { media: "(prefers-color-scheme: light)", color: "#f7f5f0" },
+    { media: "(prefers-color-scheme: dark)", color: "#07120e" },
   ],
 };
 
@@ -46,7 +46,7 @@ export default function RootLayout({
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link
-          href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Sora:wght@400;500;600;700;800&display=swap"
+          href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..800;1,9..40,400..600&family=Playfair+Display:ital,wght@0,500..800;1,500..700&display=swap"
           rel="stylesheet"
         />
         <script

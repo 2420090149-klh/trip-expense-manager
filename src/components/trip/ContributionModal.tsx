@@ -255,7 +255,7 @@ export function ContributionModal({
           type="submit"
           disabled={saving}
           className="w-full rounded-xl py-3 text-sm font-bold text-white shadow-md min-h-[46px]"
-          style={{ background: "linear-gradient(135deg, #059669 0%, #0e7490 100%)" }}
+          style={{ background: "linear-gradient(135deg, #0b5d44 0%, #0d6e51 55%, #0a4d3b 100%)", border: "1px solid rgba(212, 175, 106, 0.28)" }}
         >
           {saving ? "Recording..." : "Save Contribution Record"}
         </button>

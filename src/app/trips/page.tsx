@@ -241,7 +241,7 @@ export default function MyTripsPage() {
               ) : (
                 <div
                   className="flex h-9 w-9 items-center justify-center rounded-full text-xs font-bold text-white shadow-sm"
-                  style={{ background: "linear-gradient(135deg, #059669, #0284c7)" }}
+                  style={{ background: "linear-gradient(135deg, #0b5d44 0%, #07291e 100%)", border: "1px solid rgba(212, 175, 106, 0.45)" }}
                 >
                   {profile.fullName.slice(0, 2).toUpperCase()}
                 </div>
@@ -273,7 +273,7 @@ export default function MyTripsPage() {
               type="button"
               onClick={() => setShowCreate(true)}
               className="inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold text-white shadow-md transition-all hover:opacity-95 active:scale-[0.99] min-h-[44px]"
-              style={{ background: "linear-gradient(135deg, #059669 0%, #0e7490 100%)" }}
+              style={{ background: "linear-gradient(135deg, #0b5d44 0%, #0d6e51 55%, #0a4d3b 100%)", border: "1px solid rgba(212, 175, 106, 0.28)" }}
             >
               <Plus className="h-4 w-4" />
               <span>Create New Trip</span>
@@ -370,7 +370,7 @@ export default function MyTripsPage() {
                 type="button"
                 onClick={() => setShowCreate(true)}
                 className="inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-bold text-white min-h-[46px]"
-                style={{ background: "linear-gradient(135deg, #059669 0%, #0e7490 100%)" }}
+                style={{ background: "linear-gradient(135deg, #0b5d44 0%, #0d6e51 55%, #0a4d3b 100%)", border: "1px solid rgba(212, 175, 106, 0.28)" }}
               >
                 <Plus className="h-4 w-4" />
                 <span>Create First Trip</span>
@@ -719,7 +719,7 @@ export default function MyTripsPage() {
             type="submit"
             disabled={creating}
             className="w-full rounded-xl py-3 text-sm font-bold text-white shadow-md transition-all hover:opacity-95 min-h-[46px]"
-            style={{ background: "linear-gradient(135deg, #059669 0%, #0e7490 100%)" }}
+            style={{ background: "linear-gradient(135deg, #0b5d44 0%, #0d6e51 55%, #0a4d3b 100%)", border: "1px solid rgba(212, 175, 106, 0.28)" }}
           >
             {creating ? "Creating Trip..." : "Create Trip & Shared Wallet"}
           </button>
@@ -761,7 +761,7 @@ export default function MyTripsPage() {
           <button
             type="submit"
             className="w-full rounded-xl py-3 text-sm font-bold text-white min-h-[46px]"
-            style={{ background: "linear-gradient(135deg, #059669 0%, #0e7490 100%)" }}
+            style={{ background: "linear-gradient(135deg, #0b5d44 0%, #0d6e51 55%, #0a4d3b 100%)", border: "1px solid rgba(212, 175, 106, 0.28)" }}
           >
             Validate & Join Trip
           </button>

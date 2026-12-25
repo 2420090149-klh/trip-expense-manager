@@ -156,12 +156,13 @@ export default function JoinInvitationPage() {
           </motion.div>
         ) : (
           <motion.div
-            initial={{ opacity: 0, y: 16 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="glass-elevated overflow-hidden rounded-3xl shadow-xl"
+            initial={{ opacity: 0, y: 20, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ type: "spring", stiffness: 260, damping: 26 }}
+            className="glass-apple overflow-hidden rounded-[28px]"
           >
             {/* Cover Photography Banner */}
-            <div className="relative h-52 w-full overflow-hidden">
+            <div className="relative h-60 w-full overflow-hidden">
               <img
                 src={trip.coverImage || "/images/goa.jpg"}
                 alt={trip.destination}
@@ -170,49 +171,80 @@ export default function JoinInvitationPage() {
               <div
                 className="absolute inset-0"
                 style={{
-                  background: "linear-gradient(180deg, rgba(6,24,28,0.18) 0%, rgba(6,24,28,0.85) 100%)",
+                  background: "linear-gradient(180deg, rgba(7,20,15,0.22) 0%, rgba(7,20,15,0.88) 100%)",
                 }}
               />
-              <div className="absolute left-5 top-4 rounded-full bg-emerald-500/90 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-white backdrop-blur-md">
-                You&apos;re Invited!
+              <div
+                className="absolute left-5 top-5 rounded-full px-3.5 py-1 text-[10px] font-bold uppercase tracking-[0.14em] backdrop-blur-xl border"
+                style={{
+                  background: "rgba(7, 41, 30, 0.72)",
+                  borderColor: "rgba(212, 175, 106, 0.55)",
+                  color: "#E8D2A4",
+                }}
+              >
+                Exclusive Invitation
               </div>
-              <div className="absolute bottom-4 left-5 right-5 text-white">
-                <h1 className="font-display text-2xl sm:text-3xl font-bold leading-tight">
-                  {trip.name}
-                </h1>
-                <div className="mt-1 flex items-center gap-1.5 text-xs text-white/85">
-                  <MapPin className="h-3.5 w-3.5 text-emerald-300" />
+              <div className="absolute bottom-5 left-5 right-5 text-white">
+                <div className="mb-1 flex items-center gap-1.5 text-xs font-medium tracking-wide" style={{ color: "#E8D2A4" }}>
+                  <MapPin className="h-3.5 w-3.5" />
                   <span>{trip.destination}</span>
                 </div>
+                <h1 className="font-editorial text-3xl sm:text-[34px] font-semibold leading-tight">
+                  {trip.name}
+                </h1>
               </div>
             </div>
 
             {/* Invitation Details (NO private financial data exposed) */}
-            <div className="p-6 space-y-5">
+            <div className="p-6 sm:p-7 space-y-5">
               <p className="text-sm leading-relaxed" style={{ color: "var(--text-secondary)" }}>
-                You&apos;re invited by <strong>{organizerName}</strong> to join this group trip
-                {previewNames.length > 0 ? ` with ${previewNames.join(", ")}` : ""} and manage the common wallet &amp; expenses together.
+                You&apos;re invited by <strong style={{ color: "var(--text)" }}>{organizerName}</strong> to join this curated group journey
+                {previewNames.length > 0 ? ` with ${previewNames.join(", ")}` : ""} and manage the shared wallet &amp; expenses seamlessly.
               </p>
+
+              {/* Overlapping Member Avatars */}
+              {previewNames.length > 0 && (
+                <div className="flex items-center gap-3">
+                  <div className="flex -space-x-2">
+                    {previewNames.map((n, idx) => (
+                      <div
+                        key={n + idx}
+                        className="flex h-8 w-8 items-center justify-center rounded-full text-[11px] font-bold text-[#F2EFE9] ring-2 ring-[var(--surface-solid)]"
+                        style={{
+                          background: idx % 2 === 0
+                            ? "linear-gradient(135deg, #0b5d44, #07291e)"
+                            : "linear-gradient(135deg, #b88c4a, #7c5b29)",
+                        }}
+                      >
+                        {n.slice(0, 1).toUpperCase()}
+                      </div>
+                    ))}
+                  </div>
+                  <span className="text-xs font-medium" style={{ color: "var(--text-muted)" }}>
+                    {memberCount} travelers already in this trip
+                  </span>
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-3 rounded-2xl p-4" style={{ background: "var(--surface-muted)", border: "1px solid var(--border)" }}>
                 <div className="flex items-center gap-2.5 text-xs">
-                  <Calendar className="h-4 w-4 text-emerald-500 shrink-0" />
+                  <Calendar className="h-4 w-4 shrink-0" style={{ color: "var(--gold)" }} />
                   <div>
-                    <div className="font-semibold uppercase text-[10px]" style={{ color: "var(--text-muted)" }}>
+                    <div className="font-semibold uppercase text-[10px] tracking-wider" style={{ color: "var(--text-muted)" }}>
                       Dates
                     </div>
-                    <div className="font-bold" style={{ color: "var(--text)" }}>
+                    <div className="font-bold tabular-nums" style={{ color: "var(--text)" }}>
                       {formatDateShort(trip.startDate)} – {formatDateShort(trip.endDate)}
                     </div>
                   </div>
                 </div>
                 <div className="flex items-center gap-2.5 text-xs">
-                  <Users className="h-4 w-4 text-emerald-500 shrink-0" />
+                  <Users className="h-4 w-4 shrink-0" style={{ color: "var(--gold)" }} />
                   <div>
-                    <div className="font-semibold uppercase text-[10px]" style={{ color: "var(--text-muted)" }}>
-                      Members
+                    <div className="font-semibold uppercase text-[10px] tracking-wider" style={{ color: "var(--text-muted)" }}>
+                      Group Size
                     </div>
-                    <div className="font-bold" style={{ color: "var(--text)" }}>
+                    <div className="font-bold tabular-nums" style={{ color: "var(--text)" }}>
                       {memberCount} travelers
                     </div>
                   </div>
@@ -232,12 +264,11 @@ export default function JoinInvitationPage() {
                 type="button"
                 disabled={joining}
                 onClick={handleJoin}
-                className="flex w-full items-center justify-center gap-2 rounded-2xl py-3.5 text-sm font-bold text-white shadow-md transition-all hover:opacity-95 active:scale-[0.99] min-h-[48px]"
-                style={{ background: "linear-gradient(135deg, #059669 0%, #0e7490 100%)" }}
+                className="btn-premium flex w-full items-center justify-center gap-2 rounded-2xl py-3.5 text-sm font-bold text-white min-h-[50px]"
               >
                 {profile ? (
                   <>
-                    <span>{joining ? "Joining..." : "Join This Trip"}</span>
+                    <span>{joining ? "Joining..." : "Accept & Join This Trip"}</span>
                     <ArrowRight className="h-4 w-4" />
                   </>
                 ) : (

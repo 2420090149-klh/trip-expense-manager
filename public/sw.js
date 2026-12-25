@@ -1,4 +1,4 @@
-const CACHE_NAME = "tripmate-shell-v2";
+const CACHE_NAME = "tripmate-shell-v3";
 const STATIC_ASSETS = [
   "/icons/icon-192.png",
   "/icons/icon-512.png",

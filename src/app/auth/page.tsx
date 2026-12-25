@@ -245,21 +245,24 @@ function AuthContent() {
         />
 
         <div className="relative z-10 flex items-center justify-between">
-          <div className="inline-flex items-center gap-2.5 rounded-2xl bg-black/25 px-4 py-2 backdrop-blur-md border border-white/15">
-            <BrandMark size="sm" />
+          <div className="inline-flex items-center gap-2.5 rounded-2xl bg-black/30 px-4 py-2 backdrop-blur-xl border border-white/15">
+            <BrandMark size="sm" inverted />
           </div>
-          <span className="rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-emerald-100 backdrop-blur-md border border-white/15">
+          <span
+            className="rounded-full px-3.5 py-1 text-[11px] font-semibold tracking-wider uppercase backdrop-blur-xl border"
+            style={{ background: "rgba(7, 41, 30, 0.55)", borderColor: "rgba(212, 175, 106, 0.4)", color: "#E8D2A4" }}
+          >
             Offline-First PWA
           </span>
         </div>
 
         <div className="relative z-10 max-w-lg text-white space-y-6">
-          <h1 className="font-display text-4xl xl:text-5xl font-bold leading-[1.1] tracking-tight">
+          <h1 className="font-editorial text-4xl xl:text-[54px] font-semibold leading-[1.08] tracking-tight">
             Travel Together.
             <br />
             Spend Smarter.
             <br />
-            <span className="text-emerald-300">Settle Easier.</span>
+            <span className="italic" style={{ color: "#D4AF6A" }}>Settle Easier.</span>
           </h1>
           <p className="text-base text-white/80 leading-relaxed">
             The complete shared trip wallet and group financial ledger. Pool contributions, record wallet and personal expenses separately, split seven ways with zero rounding drift, and sync offline.
@@ -301,7 +304,7 @@ function AuthContent() {
         {/* Floating Mobile Top Bar */}
         <div className="relative z-10 flex items-center justify-between px-4 pt-safe pt-3">
           <div className="inline-flex items-center rounded-2xl bg-black/30 px-3 py-1.5 backdrop-blur-xl border border-white/20 shadow-lg">
-            <BrandMark size="sm" />
+            <BrandMark size="sm" inverted />
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -311,7 +314,7 @@ function AuthContent() {
               aria-label="OAuth Setup Guide"
               title="OAuth Setup"
             >
-              <Info className="h-4 w-4 text-emerald-300" />
+              <Info className="h-4 w-4" style={{ color: "#D4AF6A" }} />
             </button>
             <ThemeToggle compact />
           </div>
@@ -323,11 +326,11 @@ function AuthContent() {
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ type: "spring", stiffness: 260, damping: 24 }}
-            className="font-display text-3xl font-bold leading-[1.12] tracking-tight"
+            className="font-editorial text-[34px] font-semibold leading-[1.08] tracking-tight"
           >
             Travel Together.
             <br />
-            <span className="text-emerald-300">Settle Easier.</span>
+            <span className="italic" style={{ color: "#D4AF6A" }}>Settle Easier.</span>
           </motion.h1>
           <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
             {[

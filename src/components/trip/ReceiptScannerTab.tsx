@@ -165,7 +165,7 @@ export function ReceiptScannerTab({
                 }
               }}
               className="inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold text-white min-h-[44px]"
-              style={{ background: "linear-gradient(135deg, #059669 0%, #0e7490 100%)" }}
+              style={{ background: "linear-gradient(135deg, #0b5d44 0%, #0d6e51 55%, #0a4d3b 100%)", border: "1px solid rgba(212, 175, 106, 0.28)" }}
             >
               <Camera className="h-4 w-4" />
               <span>Take Photo</span>
@@ -285,7 +285,7 @@ export function ReceiptScannerTab({
                   type="button"
                   onClick={() => handleSaveReceipt(true)}
                   className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold text-white min-h-[42px]"
-                  style={{ background: "linear-gradient(135deg, #059669 0%, #0e7490 100%)" }}
+                  style={{ background: "linear-gradient(135deg, #0b5d44 0%, #0d6e51 55%, #0a4d3b 100%)", border: "1px solid rgba(212, 175, 106, 0.28)" }}
                 >
                   <span>Verify & Create Expense</span>
                   <ArrowRight className="h-3.5 w-3.5" />

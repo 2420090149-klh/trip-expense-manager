@@ -590,7 +590,7 @@ export function AddExpenseModal({
           type="submit"
           disabled={!canSubmit}
           className="w-full rounded-xl py-3 text-sm font-bold text-white shadow-md transition-all disabled:opacity-45 min-h-[48px]"
-          style={{ background: "linear-gradient(135deg, #059669 0%, #0e7490 100%)" }}
+          style={{ background: "linear-gradient(135deg, #0b5d44 0%, #0d6e51 55%, #0a4d3b 100%)", border: "1px solid rgba(212, 175, 106, 0.28)" }}
         >
           {submitting ? "Saving Expense..." : `Save Expense (${formatMoney(totalPaise, trip.currency)})`}
         </button>
