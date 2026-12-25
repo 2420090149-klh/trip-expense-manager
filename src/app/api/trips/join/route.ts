@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { verifyFirebaseIdToken } from "@/lib/firebase/verify-id-token";
+import { ensureProfileForFirebaseUser } from "@/lib/supabase/firebase-bridge";
 import appletConfig from "../../../../../firebase-applet-config.json";
 
 const FIREBASE_PROJECT_ID =
@@ -30,7 +31,7 @@ export async function POST(request: Request) {
   const idToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
   if (!idToken) {
     return NextResponse.json(
-      { configured: true, ok: false, message: "Please sign in to join a trip." },
+      { configured: true, ok: false, message: "Please sign in with Google to join a trip." },
       { status: 401 }
     );
   }
@@ -84,41 +85,24 @@ export async function POST(request: Request) {
       {
         configured: true,
         ok: false,
-        message: `No trip found with ${cleanToken ? "that invitation link" : `code "${cleanCode}"`}.`,
+        message: `No trip found with ${cleanToken ? "that invitation link" : `code "${cleanCode}"`}. Make sure the trip creator is online and tapped Sync Now (or created the trip after the latest update).`,
       },
       { status: 404 }
     );
   }
 
-  // Ensure profile exists for verified Firebase UID
-  const { data: existingProfile } = await admin
-    .from("profiles")
-    .select("id, full_name, email")
-    .eq("firebase_uid", verified.uid)
-    .maybeSingle();
-
-  let profileId = existingProfile?.id as string | undefined;
-  const displayName =
-    existingProfile?.full_name || body.fullName?.trim() || verified.email?.split("@")[0] || "Traveler";
-
-  if (!profileId) {
-    const { data: createdProfile, error: profErr } = await admin
-      .from("profiles")
-      .insert({
-        firebase_uid: verified.uid,
-        email: verified.email || null,
-        full_name: displayName,
-      })
-      .select("id")
-      .single();
-
-    if (profErr || !createdProfile) {
-      return NextResponse.json(
-        { configured: true, ok: false, message: "Could not create user profile." },
-        { status: 500 }
-      );
-    }
-    profileId = createdProfile.id;
+  let profile;
+  try {
+    profile = await ensureProfileForFirebaseUser(admin, verified, body.fullName);
+  } catch (err) {
+    return NextResponse.json(
+      {
+        configured: true,
+        ok: false,
+        message: err instanceof Error ? err.message : "Could not initialize user profile.",
+      },
+      { status: 500 }
+    );
   }
 
   // Prevent duplicate membership
@@ -127,14 +111,14 @@ export async function POST(request: Request) {
     .select("*")
     .eq("trip_id", tripRow.id);
 
-  const alreadyMember = (existingMembers || []).some((m) => m.user_id === profileId);
+  const alreadyMember = (existingMembers || []).some((m) => m.user_id === profile.id);
 
   if (!alreadyMember) {
     const { error: insertErr } = await admin.from("trip_members").insert({
       trip_id: tripRow.id,
-      user_id: profileId,
-      name: displayName,
-      email: verified.email || null,
+      user_id: profile.id,
+      name: profile.fullName,
+      email: profile.email,
       role: "member",
       is_wallet_manager: false,
     });

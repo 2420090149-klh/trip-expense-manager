@@ -1,0 +1,106 @@
+import crypto from "crypto";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { VerifiedFirebaseToken } from "@/lib/firebase/verify-id-token";
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Converts any string ID (like "trip_1a2b3c4d5e6f") into a deterministic, valid UUID.
+ * Already-valid UUIDs are returned unchanged.
+ */
+export function toUuid(raw: string): string {
+  if (UUID_REGEX.test(raw)) return raw.toLowerCase();
+  const hex = crypto.createHash("sha256").update(`tripmate:${raw}`).digest("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+/**
+ * Resolves or creates a real Supabase profile (backed by auth.users) for a verified Firebase user.
+ * Never trusts browser-supplied user IDs.
+ */
+export async function ensureProfileForFirebaseUser(
+  admin: SupabaseClient,
+  verified: VerifiedFirebaseToken,
+  fallbackName?: string
+): Promise<{ id: string; fullName: string; email: string }> {
+  const email = (verified.email || `${verified.uid}@firebase.tripmate.local`).toLowerCase();
+  const displayName =
+    fallbackName?.trim() || verified.name?.trim() || email.split("@")[0] || "Traveler";
+
+  // 1. Check by firebase_uid
+  const { data: byUid } = await admin
+    .from("profiles")
+    .select("id, full_name, email")
+    .eq("firebase_uid", verified.uid)
+    .maybeSingle();
+
+  if (byUid?.id) {
+    return {
+      id: byUid.id,
+      fullName: byUid.full_name || displayName,
+      email: byUid.email || email,
+    };
+  }
+
+  // 2. Check by email and attach firebase_uid
+  const { data: byEmail } = await admin
+    .from("profiles")
+    .select("id, full_name, email")
+    .eq("email", email)
+    .maybeSingle();
+
+  if (byEmail?.id) {
+    await admin
+      .from("profiles")
+      .update({ firebase_uid: verified.uid, updated_at: new Date().toISOString() })
+      .eq("id", byEmail.id);
+    return {
+      id: byEmail.id,
+      fullName: byEmail.full_name || displayName,
+      email: byEmail.email || email,
+    };
+  }
+
+  // 3. Create Supabase Auth user (satisfies profiles.id FK -> auth.users.id)
+  const { data: createdAuth, error: authErr } = await admin.auth.admin.createUser({
+    email,
+    email_confirm: true,
+    user_metadata: {
+      full_name: displayName,
+      firebase_uid: verified.uid,
+    },
+  });
+
+  if (authErr || !createdAuth?.user?.id) {
+    // Handle race / existing auth user whose profile row wasn't created yet
+    const { data: listData } = await admin.auth.admin.listUsers({ perPage: 200 });
+    const existingAuth = listData?.users?.find((u) => u.email?.toLowerCase() === email);
+    if (!existingAuth?.id) {
+      throw new Error(authErr?.message || "Could not provision Supabase user for Firebase login.");
+    }
+    const { error: upsertErr } = await admin.from("profiles").upsert(
+      {
+        id: existingAuth.id,
+        firebase_uid: verified.uid,
+        full_name: displayName,
+        email,
+      },
+      { onConflict: "id" }
+    );
+    if (upsertErr) throw upsertErr;
+    return { id: existingAuth.id, fullName: displayName, email };
+  }
+
+  const userId = createdAuth.user.id;
+  await admin.from("profiles").upsert(
+    {
+      id: userId,
+      firebase_uid: verified.uid,
+      full_name: displayName,
+      email,
+    },
+    { onConflict: "id" }
+  );
+
+  return { id: userId, fullName: displayName, email };
+}

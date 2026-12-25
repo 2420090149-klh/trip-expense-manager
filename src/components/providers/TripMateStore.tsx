@@ -589,6 +589,37 @@ export function TripMateProvider({ children }: { children: React.ReactNode }) {
       setMembers((prev) => [...prev, creatorMember]);
 
       await enqueueSync("trip", trip.id, "create", { trip, creatorMember }, trip.id);
+      // Immediately push to cloud when online so other phones can join with the 6-char code right away
+      if (typeof navigator !== "undefined" && navigator.onLine) {
+        try {
+          const auth = getFirebaseAuth();
+          const idToken = await auth?.currentUser?.getIdToken().catch(() => undefined);
+          if (idToken) {
+            fetch("/api/sync/push", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${idToken}`,
+              },
+              body: JSON.stringify({
+                operations: [
+                  {
+                    id: generateId("op"),
+                    idempotencyKey: `trip_create_${trip.id}`,
+                    tripId: trip.id,
+                    entityType: "trip",
+                    entityId: trip.id,
+                    operation: "create",
+                    payload: { trip, creatorMember },
+                  },
+                ],
+              }),
+            }).catch(() => undefined);
+          }
+        } catch {
+          // Safely stays in local sync queue
+        }
+      }
       await logActivityAndNotify({
         tripId: trip.id,
         action: `Created trip "${trip.name}" with invite code ${trip.inviteCode}`,
@@ -692,6 +723,9 @@ export function TripMateProvider({ children }: { children: React.ReactNode }) {
                 ok: false,
                 message: `No trip with code "${code}" exists on this phone. Trips created on another phone require Supabase cloud sync to be connected in Vercel (currently running in local device mode).`,
               };
+            }
+            if (typeof data?.message === "string" && data.message) {
+              return { ok: false, message: data.message };
             }
           }
         } catch {
