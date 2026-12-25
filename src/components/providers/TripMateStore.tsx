@@ -1146,9 +1146,59 @@ export function TripMateProvider({ children }: { children: React.ReactNode }) {
     async (token: string): Promise<{ ok: boolean; trip?: Trip; message: string }> => {
       const db = getLocalDB();
       const all = await db.trips.toArray();
-      const target = all.find(
+      let target = all.find(
         (t) => t.inviteToken === token || t.inviteCode.toUpperCase() === token.toUpperCase()
       );
+
+      if (!target && typeof navigator !== "undefined" && navigator.onLine) {
+        try {
+          const auth = getFirebaseAuth();
+          const idToken = await auth?.currentUser?.getIdToken().catch(() => undefined);
+          if (idToken) {
+            const res = await fetch("/api/trips/join", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${idToken}`,
+              },
+              body: JSON.stringify({ token, fullName: profile?.fullName }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (res.ok && data?.ok && data.trip) {
+              const row = data.trip as Record<string, unknown>;
+              const syncedTrip: Trip = {
+                id: String(row.id),
+                name: String(row.name || "Shared Trip"),
+                destination: String(row.destination || ""),
+                description: String(row.description || ""),
+                startDate: String(row.start_date || new Date().toISOString().slice(0, 10)),
+                endDate: String(row.end_date || new Date().toISOString().slice(0, 10)),
+                currency: (row.currency as CurrencyCode) || "INR",
+                budgetPaise: typeof row.budget_paise === "number" ? row.budget_paise : undefined,
+                coverImage: typeof row.cover_image === "string" ? row.cover_image : "/images/goa.jpg",
+                inviteCode: String(row.invite_code || "").toUpperCase(),
+                inviteToken: token,
+                status: (row.status as Trip["status"]) || "active",
+                createdBy: String(row.created_by || ""),
+                walletManagerMemberId: typeof row.wallet_manager_member_id === "string" ? row.wallet_manager_member_id : "",
+                createdAt: String(row.created_at || new Date().toISOString()),
+                updatedAt: String(row.updated_at || new Date().toISOString()),
+              };
+              await db.trips.put(syncedTrip);
+              setTrips((prev) => [syncedTrip, ...prev.filter((t) => t.id !== syncedTrip.id)]);
+              target = syncedTrip;
+              pushToast(data.message || `Joined "${syncedTrip.name}"!`, "success");
+              return { ok: true, trip: syncedTrip, message: data.message || `Successfully joined "${syncedTrip.name}"!` };
+            }
+            if (typeof data?.message === "string" && data.message) {
+              return { ok: false, message: data.message };
+            }
+          }
+        } catch {
+          // fall through
+        }
+      }
+
       if (!target) {
         return { ok: false, message: "Invitation link is invalid, expired, or has been revoked." };
       }

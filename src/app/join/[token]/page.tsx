@@ -54,7 +54,21 @@ export default function JoinInvitationPage() {
           const org = tMembers.find((m) => m.role === "admin" || m.isWalletManager) || tMembers[0];
           if (org) setOrganizerName(org.name);
           setPreviewNames(tMembers.slice(0, 3).map((m) => m.name));
+        } else if (typeof navigator !== "undefined" && navigator.onLine) {
+          // Cross-device invitation preview from Supabase
+          const res = await fetch(`/api/trips/join?token=${encodeURIComponent(token)}`);
+          if (res.ok && !cancelled) {
+            const data = await res.json();
+            if (data?.ok && data.trip) {
+              setTrip(data.trip as Trip);
+              setMemberCount(typeof data.memberCount === "number" ? data.memberCount : 1);
+              setOrganizerName(data.organizerName || "Trip Organizer");
+              setPreviewNames(Array.isArray(data.previewNames) ? data.previewNames : []);
+            }
+          }
         }
+      } catch {
+        // Leave trip null so unavailable UI renders gracefully
       } finally {
         if (!cancelled) setLookupDone(true);
       }

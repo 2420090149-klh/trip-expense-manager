@@ -150,6 +150,18 @@ export async function POST(request: Request) {
             { trip_id: dbTripId, balance_paise: 0 },
             { onConflict: "trip_id", ignoreDuplicates: true }
           );
+
+          const inviteToken = typeof tripData.inviteToken === "string" ? tripData.inviteToken.trim() : "";
+          if (inviteToken) {
+            await admin.from("trip_invitations").upsert(
+              {
+                trip_id: dbTripId,
+                token: inviteToken,
+                created_by: authoritativeUserId,
+              },
+              { onConflict: "token" }
+            );
+          }
         }
       }
 
