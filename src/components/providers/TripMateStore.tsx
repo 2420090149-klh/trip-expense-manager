@@ -643,9 +643,69 @@ export function TripMateProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, message: "Invitation code must be exactly 6 characters." };
       }
       const db = getLocalDB();
-      const target = await db.trips.where("inviteCode").equals(code).first();
+      const allLocalTrips = await db.trips.toArray();
+      let target = allLocalTrips.find((t) => (t.inviteCode || "").trim().toUpperCase() === code);
+
+      // If not found on this device, try the cloud database if online & configured
+      if (!target && typeof navigator !== "undefined" && navigator.onLine) {
+        try {
+          const auth = getFirebaseAuth();
+          const idToken = await auth?.currentUser?.getIdToken().catch(() => undefined);
+          if (idToken) {
+            const res = await fetch("/api/trips/join", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${idToken}`,
+              },
+              body: JSON.stringify({ code, fullName: profile?.fullName }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (res.ok && data?.ok && data.trip) {
+              const row = data.trip as Record<string, unknown>;
+              const syncedTrip: Trip = {
+                id: String(row.id),
+                name: String(row.name || "Shared Trip"),
+                destination: String(row.destination || ""),
+                description: String(row.description || ""),
+                startDate: String(row.start_date || new Date().toISOString().slice(0, 10)),
+                endDate: String(row.end_date || new Date().toISOString().slice(0, 10)),
+                currency: (row.currency as CurrencyCode) || "INR",
+                budgetPaise: typeof row.budget_paise === "number" ? row.budget_paise : undefined,
+                coverImage: typeof row.cover_image === "string" ? row.cover_image : "/images/goa.jpg",
+                inviteCode: String(row.invite_code || code).toUpperCase(),
+                inviteToken: typeof row.invite_token === "string" ? row.invite_token : undefined,
+                status: (row.status as Trip["status"]) || "active",
+                createdBy: String(row.created_by || ""),
+                walletManagerMemberId: typeof row.wallet_manager_member_id === "string" ? row.wallet_manager_member_id : "",
+                createdAt: String(row.created_at || new Date().toISOString()),
+                updatedAt: String(row.updated_at || new Date().toISOString()),
+              };
+              await db.trips.put(syncedTrip);
+              setTrips((prev) => [syncedTrip, ...prev.filter((t) => t.id !== syncedTrip.id)]);
+              target = syncedTrip;
+              pushToast(data.message || `Joined "${syncedTrip.name}"`, "success");
+              return { ok: true, trip: syncedTrip, message: data.message || `Successfully joined "${syncedTrip.name}"!` };
+            }
+            if (res.status === 503) {
+              return {
+                ok: false,
+                message: `No trip with code "${code}" exists on this phone. Trips created on another phone require Supabase cloud sync to be connected in Vercel (currently running in local device mode).`,
+              };
+            }
+          }
+        } catch {
+          // Fall through to honest local-only message
+        }
+      }
+
       if (!target) {
-        return { ok: false, message: `No trip found with code "${code}". Check the code or load demo trips (GOA26X / MNL27P).` };
+        return {
+          ok: false,
+          message: supabaseConfigured
+            ? `No trip found with code "${code}". Double-check the 6-character code and your internet connection.`
+            : `No trip with code "${code}" exists on this phone yet. Multi-device trip sharing needs Supabase cloud sync connected in Vercel — right now trips are stored only on the device that created them. (Demo codes: GOA26X / MNL27P)`,
+        };
       }
 
       const existingMembers = await db.members.where("tripId").equals(target.id).toArray();
@@ -686,7 +746,7 @@ export function TripMateProvider({ children }: { children: React.ReactNode }) {
       pushToast(`Joined "${target.name}"`, "success");
       return { ok: true, trip: target, message: `Successfully joined "${target.name}"!` };
     },
-    [enqueueSync, logActivityAndNotify, profile, pushToast]
+    [enqueueSync, logActivityAndNotify, profile, pushToast, supabaseConfigured]
   );
 
   const addMember = useCallback(
