@@ -17,6 +17,7 @@ import {
   Wallet,
   Compass,
   Check,
+  Trash2,
 } from "lucide-react";
 import { BrandMark } from "@/components/ui/BrandMark";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
@@ -28,7 +29,7 @@ import { useTripMate } from "@/components/providers/TripMateStore";
 import { computeWalletSummary, scopeTripData } from "@/lib/finance/ledger";
 import { formatMoney, toPaise } from "@/lib/finance/money";
 import { formatDateShort } from "@/lib/utils";
-import type { CurrencyCode, TripStatus } from "@/lib/types";
+import type { CurrencyCode, Trip, TripStatus } from "@/lib/types";
 
 const COVER_OPTIONS = [
   { label: "Goa Coast", url: "/images/goa.jpg" },
@@ -48,6 +49,7 @@ export default function MyTripsPage() {
     walletTransactions,
     notifications,
     createTrip,
+    deleteTrip,
     joinTripByCode,
     loadDemoTrips,
     signOut,
@@ -60,6 +62,7 @@ export default function MyTripsPage() {
   const [showJoin, setShowJoin] = useState(false);
   const [showNotifs, setShowNotifs] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  const [tripToDelete, setTripToDelete] = useState<Trip | null>(null);
 
   // Create Trip Form
   const [tripName, setTripName] = useState("");
@@ -186,7 +189,12 @@ export default function MyTripsPage() {
               <SyncStatusPill compact />
             </div>
 
-            <InstallAppButton compact />
+            <div className="hidden sm:block">
+              <InstallAppButton label="Add to Home Screen" />
+            </div>
+            <div className="sm:hidden">
+              <InstallAppButton compact />
+            </div>
             <ThemeToggle compact />
 
             <button
@@ -521,9 +529,24 @@ export default function MyTripsPage() {
                             </div>
                           )}
                         </div>
-                        <span className="inline-flex items-center gap-1 text-xs font-bold group-hover:translate-x-0.5 transition-transform" style={{ color: "var(--accent)" }}>
-                          Open Workspace <ArrowRight className="h-3.5 w-3.5" />
-                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setTripToDelete(trip);
+                            }}
+                            className="rounded-lg p-1.5 text-rose-500 hover:bg-rose-500/10 transition-colors"
+                            title={`Delete ${trip.name}`}
+                            aria-label={`Delete ${trip.name}`}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                          <span className="inline-flex items-center gap-1 text-xs font-bold group-hover:translate-x-0.5 transition-transform" style={{ color: "var(--accent)" }}>
+                            Open Workspace <ArrowRight className="h-3.5 w-3.5" />
+                          </span>
+                        </div>
                       </div>
                     </div>
                   </Link>
@@ -803,6 +826,43 @@ export default function MyTripsPage() {
         onConfirm={handleLogout}
         userEmail={profile.email}
       />
+
+      <Modal
+        open={Boolean(tripToDelete)}
+        onClose={() => setTripToDelete(null)}
+        title={`Delete "${tripToDelete?.name || "Trip"}"?`}
+        subtitle="This permanently removes this trip and its local records."
+        maxWidth="max-w-md"
+      >
+        <div className="space-y-4">
+          <p className="text-xs sm:text-sm leading-relaxed" style={{ color: "var(--text-secondary)" }}>
+            All members, contributions, Common Wallet transactions, expenses, receipts, settlements, and activity logs for{" "}
+            <strong>{tripToDelete?.name}</strong> will be deleted. Your other trips will not be affected.
+          </p>
+          <div className="flex flex-col-reverse sm:flex-row gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => setTripToDelete(null)}
+              className="glass-panel flex-1 rounded-xl px-4 py-2.5 text-sm font-semibold min-h-[44px]"
+              style={{ color: "var(--text)" }}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                if (!tripToDelete) return;
+                await deleteTrip(tripToDelete.id);
+                setTripToDelete(null);
+              }}
+              className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-rose-500 min-h-[44px]"
+            >
+              <Trash2 className="h-4 w-4" />
+              Delete Trip
+            </button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

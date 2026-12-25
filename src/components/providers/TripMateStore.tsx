@@ -88,6 +88,7 @@ interface TripMateContextValue {
   joinTripByCode: (code: string) => Promise<{ ok: boolean; trip?: Trip; message: string }>;
   joinTripByToken: (token: string) => Promise<{ ok: boolean; trip?: Trip; message: string }>;
   ensureTripInviteToken: (tripId: string, regenerate?: boolean) => Promise<string>;
+  deleteTrip: (tripId: string) => Promise<void>;
   resetDemoData: () => Promise<void>;
   loadDemoTrips: () => Promise<void>;
 
@@ -601,6 +602,38 @@ export function TripMateProvider({ children }: { children: React.ReactNode }) {
       return trip;
     },
     [enqueueSync, logActivityAndNotify, profile, pushToast]
+  );
+
+  const deleteTrip = useCallback(
+    async (tripId: string) => {
+      const target = trips.find((t) => t.id === tripId);
+      const db = getLocalDB();
+      await Promise.all([
+        db.trips.delete(tripId),
+        db.members.where("tripId").equals(tripId).delete(),
+        db.contributions.where("tripId").equals(tripId).delete(),
+        db.expenses.where("tripId").equals(tripId).delete(),
+        db.walletTransactions.where("tripId").equals(tripId).delete(),
+        db.settlements.where("tripId").equals(tripId).delete(),
+        db.receipts.where("tripId").equals(tripId).delete(),
+        db.activityLogs.where("tripId").equals(tripId).delete(),
+        db.notifications.where("tripId").equals(tripId).delete(),
+      ]);
+
+      setTrips((prev) => prev.filter((t) => t.id !== tripId));
+      setMembers((prev) => prev.filter((m) => m.tripId !== tripId));
+      setContributions((prev) => prev.filter((c) => c.tripId !== tripId));
+      setExpenses((prev) => prev.filter((e) => e.tripId !== tripId));
+      setWalletTransactions((prev) => prev.filter((w) => w.tripId !== tripId));
+      setSettlements((prev) => prev.filter((s) => s.tripId !== tripId));
+      setReceipts((prev) => prev.filter((r) => r.tripId !== tripId));
+      setActivityLogs((prev) => prev.filter((a) => a.tripId !== tripId));
+      setNotifications((prev) => prev.filter((n) => n.tripId !== tripId));
+
+      await enqueueSync("trip", tripId, "delete", { tripId }, tripId);
+      pushToast(`Deleted trip "${target?.name || "Trip"}"`, "info");
+    },
+    [enqueueSync, pushToast, trips]
   );
 
   const joinTripByCode = useCallback(
@@ -1453,6 +1486,7 @@ export function TripMateProvider({ children }: { children: React.ReactNode }) {
         joinTripByCode,
         joinTripByToken,
         ensureTripInviteToken,
+        deleteTrip,
         resetDemoData,
         loadDemoTrips,
         addMember,

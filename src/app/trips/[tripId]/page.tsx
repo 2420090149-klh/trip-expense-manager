@@ -37,6 +37,7 @@ import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { SyncStatusPill } from "@/components/ui/SyncStatusPill";
 import { Modal } from "@/components/ui/Modal";
 import { LogoutConfirmModal } from "@/components/ui/LogoutConfirmModal";
+import { InstallAppButton } from "@/components/ui/InstallAppButton";
 import { AnimatedMoney } from "@/components/ui/AnimatedCounter";
 import { AddExpenseModal } from "@/components/trip/AddExpenseModal";
 import { ContributionModal } from "@/components/trip/ContributionModal";
@@ -123,6 +124,7 @@ export default function TripWorkspacePage() {
     markNotificationRead,
     markAllNotificationsRead,
     updateProfile,
+    deleteTrip,
     resetDemoData,
     triggerSyncNow,
     signOut,
@@ -143,6 +145,7 @@ export default function TripWorkspacePage() {
   const [showAddMember, setShowAddMember] = useState(false);
   const [settleTarget, setSettleTarget] = useState<SimplifiedDebt | null>(null);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  const [showDeleteTripConfirm, setShowDeleteTripConfirm] = useState(false);
   const [showTransferHolder, setShowTransferHolder] = useState(false);
   const [nextHolderId, setNextHolderId] = useState("");
   const [holderNote, setHolderNote] = useState("");
@@ -1844,6 +1847,15 @@ export default function TripWorkspacePage() {
                     <LogOut className="h-3.5 w-3.5" />
                     Log Out
                   </button>
+                  <InstallAppButton label="Add to Home Screen" />
+                  <button
+                    type="button"
+                    onClick={() => setShowDeleteTripConfirm(true)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-rose-500 min-h-[42px]"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Delete Trip
+                  </button>
                 </div>
               </div>
             </div>
@@ -2072,6 +2084,42 @@ export default function TripWorkspacePage() {
         }}
         userEmail={profile.email}
       />
+
+      <Modal
+        open={showDeleteTripConfirm}
+        onClose={() => setShowDeleteTripConfirm(false)}
+        title={`Delete "${trip.name}"?`}
+        subtitle="This permanently removes this trip, its wallet ledger, contributions, expenses, receipts, and settlements from this device."
+        maxWidth="max-w-md"
+      >
+        <div className="space-y-4">
+          <div className="rounded-xl bg-rose-500/10 p-3 text-xs font-medium text-rose-600 dark:text-rose-400">
+            This action cannot be undone. Consider exporting a Backup JSON from Settings before deleting.
+          </div>
+          <div className="flex items-center justify-end gap-2.5">
+            <button
+              type="button"
+              onClick={() => setShowDeleteTripConfirm(false)}
+              className="glass-panel rounded-xl px-4 py-2.5 text-xs font-semibold min-h-[42px]"
+              style={{ color: "var(--text)" }}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                setShowDeleteTripConfirm(false);
+                await deleteTrip(trip.id);
+                router.replace("/trips");
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-rose-500 min-h-[42px]"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Delete Trip
+            </button>
+          </div>
+        </div>
+      </Modal>
 
       <Modal
         open={showTransferHolder}
