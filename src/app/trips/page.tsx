@@ -409,13 +409,13 @@ export default function MyTripsPage() {
               return (
                 <motion.div
                   key={trip.id}
-                  initial={{ opacity: 0, y: 16 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: idx * 0.05, duration: 0.3 }}
+                  initial={{ opacity: 0, y: 20, scale: 0.98 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  transition={{ delay: idx * 0.06, type: "spring", stiffness: 280, damping: 26 }}
                 >
                   <Link
                     href={`/trips/${trip.id}`}
-                    className="glass-panel group flex h-full flex-col overflow-hidden rounded-3xl transition-all hover:-translate-y-1 hover:shadow-lg"
+                    className="glass-panel card-hover group flex h-full flex-col overflow-hidden rounded-3xl"
                   >
                     {/* Cover Photography */}
                     <div className="relative h-44 w-full overflow-hidden">
