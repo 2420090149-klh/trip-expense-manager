@@ -1448,12 +1448,7 @@ export function TripMateProvider({ children }: { children: React.ReactNode }) {
     setIsSyncing(true);
     try {
       const db = getLocalDB();
-      const pending = syncQueue.filter((q) => q.status === "pending" || q.status === "failed");
-
-      if (pending.length === 0) {
-        pushToast("No pending offline operations to sync.", "info");
-        return;
-      }
+      let pending = syncQueue.filter((q) => q.status === "pending" || q.status === "failed");
 
       if (!supabaseConfigured) {
         pushToast(
@@ -1466,8 +1461,38 @@ export function TripMateProvider({ children }: { children: React.ReactNode }) {
       const fbAuth = getFirebaseAuth();
       const idToken = fbAuth?.currentUser ? await fbAuth.currentUser.getIdToken() : "";
       if (!idToken) {
-        pushToast("Sign in with Google to synchronize pending operations with the cloud.", "error");
+        pushToast("Sign in with Google to synchronize with the cloud.", "error");
         return;
+      }
+
+      // If queue is empty, also backfill-push any existing non-demo local trips (e.g. created before cloud sync update)
+      let isBackfill = false;
+      if (pending.length === 0) {
+        const localTrips = trips.filter((t) => !t.isDemo && !t.id.startsWith("trip_demo_"));
+        if (localTrips.length === 0) {
+          pushToast("Everything is up to date. Create a trip to sync it to the cloud.", "info");
+          return;
+        }
+        isBackfill = true;
+        pending = localTrips.map((trip) => {
+          const creatorMember =
+            members.find((m) => m.tripId === trip.id && m.isWalletManager) ||
+            members.find((m) => m.tripId === trip.id && m.role === "admin") ||
+            members.find((m) => m.tripId === trip.id);
+          return {
+            id: `backfill_${trip.id}`,
+            idempotencyKey: `trip_backfill_${trip.id}`,
+            userId: profile?.id || DEMO_USER_ID,
+            tripId: trip.id,
+            entityType: "trip" as const,
+            entityId: trip.id,
+            operation: "create" as const,
+            payload: { trip, creatorMember },
+            status: "pending" as const,
+            retryCount: 0,
+            createdAt: new Date().toISOString(),
+          };
+        });
       }
 
       const res = await fetch("/api/sync/push", {
@@ -1501,32 +1526,34 @@ export function TripMateProvider({ children }: { children: React.ReactNode }) {
       const failedMap = new Map((data.failed || []).map((f) => [f.id, f.error]));
       const now = data.syncedAt || new Date().toISOString();
 
-      for (const op of pending) {
-        if (syncedSet.has(op.id)) {
-          await db.syncQueue.update(op.id, { status: "synced", syncedAt: now, errorMessage: undefined });
-        } else if (failedMap.has(op.id)) {
-          await db.syncQueue.update(op.id, {
-            status: "failed",
-            retryCount: op.retryCount + 1,
-            errorMessage: failedMap.get(op.id),
-          });
-        }
-      }
-
-      setSyncQueue((prev) =>
-        prev.map((op) => {
-          if (syncedSet.has(op.id)) return { ...op, status: "synced", syncedAt: now, errorMessage: undefined };
-          if (failedMap.has(op.id)) {
-            return {
-              ...op,
+      if (!isBackfill) {
+        for (const op of pending) {
+          if (syncedSet.has(op.id)) {
+            await db.syncQueue.update(op.id, { status: "synced", syncedAt: now, errorMessage: undefined });
+          } else if (failedMap.has(op.id)) {
+            await db.syncQueue.update(op.id, {
               status: "failed",
               retryCount: op.retryCount + 1,
               errorMessage: failedMap.get(op.id),
-            };
+            });
           }
-          return op;
-        })
-      );
+        }
+
+        setSyncQueue((prev) =>
+          prev.map((op) => {
+            if (syncedSet.has(op.id)) return { ...op, status: "synced", syncedAt: now, errorMessage: undefined };
+            if (failedMap.has(op.id)) {
+              return {
+                ...op,
+                status: "failed",
+                retryCount: op.retryCount + 1,
+                errorMessage: failedMap.get(op.id),
+              };
+            }
+            return op;
+          })
+        );
+      }
 
       if (syncedSet.size > 0) {
         setLastSyncedAt(now);
@@ -1534,7 +1561,10 @@ export function TripMateProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (failedMap.size > 0) {
-        pushToast(`Synced ${syncedSet.size}, failed ${failedMap.size}. Failed items preserved for retry.`, "error");
+        const firstErr = Array.from(failedMap.values())[0];
+        pushToast(`Sync failed (${failedMap.size}): ${firstErr}`, "error");
+      } else if (isBackfill) {
+        pushToast(`Synced ${syncedSet.size} trip(s) to cloud — ready to join from any phone!`, "success");
       } else {
         pushToast(`Synced ${syncedSet.size} operation(s) to cloud.`, "success");
       }
@@ -1543,7 +1573,7 @@ export function TripMateProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setIsSyncing(false);
     }
-  }, [isOnline, pushToast, supabaseConfigured, syncQueue]);
+  }, [isOnline, members, profile, pushToast, supabaseConfigured, syncQueue, trips]);
 
   const pendingSyncCount = syncQueue.filter((q) => q.status === "pending").length;
 
