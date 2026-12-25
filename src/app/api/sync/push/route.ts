@@ -23,11 +23,10 @@ interface PushOperation {
 }
 
 /**
- * Trusted server-side offline sync endpoint.
- * 1. Verifies Firebase ID token cryptographically (RS256).
- * 2. Resolves/creates authoritative Supabase profile mapped to firebase_uid.
- * 3. Persists trips, trip_members, and wallets directly into PostgreSQL so other phones can join!
- * 4. Records idempotent sync_operations audit row.
+ * Trusted server-side sync endpoint.
+ * Persists trips, members, contributions, expenses (with payers & shares),
+ * wallet transactions, settlements, and activity logs into PostgreSQL
+ * using deterministic UUIDs so all members across all phones stay in sync.
  */
 export async function POST(request: Request) {
   const env = getServerSupabaseEnv();
@@ -38,7 +37,7 @@ export async function POST(request: Request) {
         syncedIds: [],
         failed: [],
         message:
-          "Supabase cloud sync is not configured on the server yet. Add NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY to enable multi-device synchronization.",
+          "Supabase cloud sync is not configured on the server yet. Add SUPABASE_SERVICE_ROLE_KEY in Vercel.",
       },
       { status: 503 }
     );
@@ -68,7 +67,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
   }
 
-  const operations = Array.isArray(body.operations) ? body.operations.slice(0, 100) : [];
+  const operations = Array.isArray(body.operations) ? body.operations.slice(0, 150) : [];
   if (operations.length === 0) {
     return NextResponse.json({ configured: true, syncedIds: [], failed: [] });
   }
@@ -100,23 +99,25 @@ export async function POST(request: Request) {
   for (const op of operations) {
     try {
       const payload = (op.payload || {}) as Record<string, unknown>;
+      const rawTripId = op.tripId || (typeof payload.tripId === "string" ? payload.tripId : "");
+      const dbTripId = rawTripId ? toUuid(rawTripId) : null;
 
-      // Persist Trip creation into real PostgreSQL tables so other phones can join by code!
+      // 1. TRIP
       if (op.entityType === "trip" && op.operation === "create") {
         const tripData = (payload.trip || payload) as Record<string, unknown>;
         const creatorMember = (payload.creatorMember || {}) as Record<string, unknown>;
-        const rawTripId = String(tripData.id || op.entityId);
-        const dbTripId = toUuid(rawTripId);
-        const rawCreatorMemberId = String(
-          creatorMember.id || tripData.walletManagerMemberId || `${rawTripId}_creator`
+        const tId = String(tripData.id || op.entityId);
+        const mappedTripId = toUuid(tId);
+        const rawCreatorId = String(
+          creatorMember.id || tripData.walletManagerMemberId || `${tId}_creator`
         );
-        const dbCreatorMemberId = toUuid(rawCreatorMemberId);
+        const mappedCreatorId = toUuid(rawCreatorId);
         const inviteCode = String(tripData.inviteCode || "").trim().toUpperCase();
 
         if (inviteCode.length === 6) {
           const { error: tripErr } = await admin.from("trips").upsert(
             {
-              id: dbTripId,
+              id: mappedTripId,
               name: String(tripData.name || "Shared Trip"),
               destination: String(tripData.destination || ""),
               description: String(tripData.description || ""),
@@ -124,11 +125,12 @@ export async function POST(request: Request) {
               end_date: String(tripData.endDate || new Date().toISOString().slice(0, 10)),
               currency: String(tripData.currency || "INR"),
               budget_paise: typeof tripData.budgetPaise === "number" ? tripData.budgetPaise : null,
-              cover_image: typeof tripData.coverImage === "string" ? tripData.coverImage : "/images/jaipur.jpg",
+              cover_image:
+                typeof tripData.coverImage === "string" ? tripData.coverImage : "/images/jaipur.jpg",
               invite_code: inviteCode,
               status: String(tripData.status || "active"),
               created_by: authoritativeUserId,
-              wallet_manager_member_id: dbCreatorMemberId,
+              wallet_manager_member_id: mappedCreatorId,
             },
             { onConflict: "id" }
           );
@@ -136,8 +138,8 @@ export async function POST(request: Request) {
 
           await admin.from("trip_members").upsert(
             {
-              id: dbCreatorMemberId,
-              trip_id: dbTripId,
+              id: mappedCreatorId,
+              trip_id: mappedTripId,
               user_id: authoritativeUserId,
               name: String(creatorMember.name || profile.fullName),
               email: profile.email,
@@ -152,15 +154,16 @@ export async function POST(request: Request) {
           );
 
           await admin.from("wallets").upsert(
-            { trip_id: dbTripId, balance_paise: 0 },
+            { trip_id: mappedTripId, balance_paise: 0 },
             { onConflict: "trip_id", ignoreDuplicates: true }
           );
 
-          const inviteToken = typeof tripData.inviteToken === "string" ? tripData.inviteToken.trim() : "";
+          const inviteToken =
+            typeof tripData.inviteToken === "string" ? tripData.inviteToken.trim() : "";
           if (inviteToken) {
             await admin.from("trip_invitations").upsert(
               {
-                trip_id: dbTripId,
+                trip_id: mappedTripId,
                 token: inviteToken,
                 created_by: authoritativeUserId,
               },
@@ -168,14 +171,258 @@ export async function POST(request: Request) {
             );
           }
         }
+      } else if (op.entityType === "trip" && op.operation === "update" && dbTripId) {
+        const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+        if (typeof payload.inviteToken === "string" && payload.inviteToken.trim()) {
+          await admin.from("trip_invitations").upsert(
+            {
+              trip_id: dbTripId,
+              token: payload.inviteToken.trim(),
+              created_by: authoritativeUserId,
+            },
+            { onConflict: "token" }
+          );
+        }
+        if (typeof payload.walletManagerMemberId === "string") {
+          patch.wallet_manager_member_id = toUuid(payload.walletManagerMemberId);
+        }
+        if (typeof payload.name === "string") patch.name = payload.name;
+        if (typeof payload.status === "string") patch.status = payload.status;
+        if (Object.keys(patch).length > 1) {
+          await admin.from("trips").update(patch).eq("id", dbTripId);
+        }
+      } else if (op.entityType === "trip" && op.operation === "delete") {
+        const mappedTripId = toUuid(op.entityId);
+        await admin.from("trips").delete().eq("id", mappedTripId).eq("created_by", authoritativeUserId);
       }
 
-      if (op.entityType === "trip" && op.operation === "delete") {
-        const dbTripId = toUuid(op.entityId);
-        await admin.from("trips").delete().eq("id", dbTripId).eq("created_by", authoritativeUserId);
+      // 2. MEMBER
+      else if (op.entityType === "member" && op.operation === "create" && dbTripId) {
+        const mId = toUuid(String(payload.id || op.entityId));
+        const { error: memErr } = await admin.from("trip_members").upsert(
+          {
+            id: mId,
+            trip_id: dbTripId,
+            user_id: payload.userId === "local_demo" ? null : payload.userId ? authoritativeUserId : null,
+            name: String(payload.name || "Member"),
+            email: typeof payload.email === "string" ? payload.email : null,
+            avatar_url: typeof payload.avatarUrl === "string" ? payload.avatarUrl : null,
+            avatar_color: typeof payload.avatarColor === "string" ? payload.avatarColor : "#0b5d44",
+            role: payload.role === "admin" ? "admin" : "member",
+            is_wallet_manager: Boolean(payload.isWalletManager),
+            target_contribution_paise:
+              typeof payload.targetContributionPaise === "number"
+                ? payload.targetContributionPaise
+                : 0,
+            joined_at:
+              typeof payload.joinedAt === "string" ? payload.joinedAt : new Date().toISOString(),
+          },
+          { onConflict: "id" }
+        );
+        if (memErr && !/duplicate key/i.test(memErr.message)) throw memErr;
+      } else if (op.entityType === "member" && op.operation === "update") {
+        const mId = toUuid(op.entityId);
+        const patch: Record<string, unknown> = {};
+        if (payload.role === "admin" || payload.role === "member") patch.role = payload.role;
+        if (typeof payload.isWalletManager === "boolean")
+          patch.is_wallet_manager = payload.isWalletManager;
+        if (typeof payload.targetContributionPaise === "number")
+          patch.target_contribution_paise = payload.targetContributionPaise;
+        if (Object.keys(patch).length > 0) {
+          await admin.from("trip_members").update(patch).eq("id", mId);
+        }
+      } else if (op.entityType === "member" && op.operation === "delete") {
+        await admin.from("trip_members").delete().eq("id", toUuid(op.entityId));
       }
 
-      // Idempotency replay log insert (unique constraint prevents duplicates)
+      // 3. CONTRIBUTION
+      else if (
+        op.entityType === "contribution" &&
+        (op.operation === "create" || op.operation === "update") &&
+        dbTripId
+      ) {
+        const cId = toUuid(String(payload.id || op.entityId));
+        if (typeof payload.memberId === "string" && typeof payload.amountPaise === "number") {
+          const { error: cErr } = await admin.from("contributions").upsert(
+            {
+              id: cId,
+              trip_id: dbTripId,
+              member_id: toUuid(payload.memberId),
+              recipient_member_id:
+                typeof payload.recipientMemberId === "string"
+                  ? toUuid(payload.recipientMemberId)
+                  : null,
+              recorded_by_member_id:
+                typeof payload.recordedByMemberId === "string"
+                  ? toUuid(payload.recordedByMemberId)
+                  : null,
+              amount_paise: Math.max(1, Math.round(payload.amountPaise)),
+              deposited_amount_paise:
+                typeof payload.depositedAmountPaise === "number"
+                  ? Math.max(0, Math.round(payload.depositedAmountPaise))
+                  : 0,
+              deposit_status:
+                typeof payload.depositStatus === "string" ? payload.depositStatus : "deposited",
+              status: typeof payload.status === "string" ? payload.status : "confirmed",
+              is_additional: Boolean(payload.isAdditional),
+              payment_method:
+                typeof payload.paymentMethod === "string" ? payload.paymentMethod : "upi",
+              reference: typeof payload.reference === "string" ? payload.reference : null,
+              note: typeof payload.note === "string" ? payload.note : null,
+              contributed_at:
+                typeof payload.contributedAt === "string"
+                  ? payload.contributedAt
+                  : new Date().toISOString(),
+              created_by: authoritativeUserId,
+              idempotency_key: op.idempotencyKey,
+            },
+            { onConflict: "id" }
+          );
+          if (cErr) throw cErr;
+        }
+      }
+
+      // 4. EXPENSE (+ PAYERS + SHARES)
+      else if (op.entityType === "expense" && op.operation === "create" && dbTripId) {
+        const eId = toUuid(String(payload.id || op.entityId));
+        const amountPaise =
+          typeof payload.amountPaise === "number" ? Math.max(1, Math.round(payload.amountPaise)) : 0;
+        if (amountPaise > 0) {
+          const { error: eErr } = await admin.from("expenses").upsert(
+            {
+              id: eId,
+              trip_id: dbTripId,
+              title: String(payload.title || "Expense"),
+              description: typeof payload.description === "string" ? payload.description : null,
+              category: typeof payload.category === "string" ? payload.category : "misc",
+              amount_paise: amountPaise,
+              payment_source:
+                typeof payload.paymentSource === "string" ? payload.paymentSource : "shared_wallet",
+              split_method:
+                typeof payload.splitMethod === "string" ? payload.splitMethod : "equal",
+              paid_by_member_id:
+                typeof payload.paidByMemberId === "string"
+                  ? toUuid(payload.paidByMemberId)
+                  : null,
+              notes: typeof payload.notes === "string" ? payload.notes : null,
+              occurred_at:
+                typeof payload.occurredAt === "string"
+                  ? payload.occurredAt
+                  : new Date().toISOString(),
+              created_by: authoritativeUserId,
+              idempotency_key: op.idempotencyKey,
+            },
+            { onConflict: "id" }
+          );
+          if (eErr) throw eErr;
+
+          const payers = Array.isArray(payload.payers)
+            ? (payload.payers as Record<string, unknown>[])
+            : [];
+          for (const p of payers) {
+            if (typeof p.memberId === "string" && typeof p.amountPaise === "number" && p.amountPaise > 0) {
+              await admin.from("expense_payers").upsert(
+                {
+                  id: toUuid(String(p.id || `${eId}_${p.memberId}_payer`)),
+                  expense_id: eId,
+                  member_id: toUuid(p.memberId),
+                  amount_paise: Math.round(p.amountPaise),
+                },
+                { onConflict: "expense_id,member_id" }
+              );
+            }
+          }
+
+          const shares = Array.isArray(payload.shares)
+            ? (payload.shares as Record<string, unknown>[])
+            : [];
+          for (const s of shares) {
+            if (typeof s.memberId === "string" && typeof s.amountPaise === "number") {
+              await admin.from("expense_shares").upsert(
+                {
+                  id: toUuid(String(s.id || `${eId}_${s.memberId}_share`)),
+                  expense_id: eId,
+                  member_id: toUuid(s.memberId),
+                  amount_paise: Math.max(0, Math.round(s.amountPaise)),
+                  percentage: typeof s.percentage === "number" ? s.percentage : null,
+                  shares: typeof s.shares === "number" ? s.shares : null,
+                },
+                { onConflict: "expense_id,member_id" }
+              );
+            }
+          }
+        }
+      } else if (op.entityType === "expense" && op.operation === "delete") {
+        await admin.from("expenses").delete().eq("id", toUuid(op.entityId));
+      }
+
+      // 5. WALLET TRANSACTION
+      else if (op.entityType === "wallet_tx" && op.operation === "create" && dbTripId) {
+        const wId = toUuid(String(payload.id || op.entityId));
+        if (typeof payload.amountPaise === "number" && payload.amountPaise > 0) {
+          await admin.from("wallet_transactions").upsert(
+            {
+              id: wId,
+              trip_id: dbTripId,
+              type: typeof payload.type === "string" ? payload.type : "adjustment",
+              amount_paise: Math.round(payload.amountPaise),
+              direction: payload.direction === "outflow" ? "outflow" : "inflow",
+              title: String(payload.title || "Wallet transaction"),
+              member_id:
+                typeof payload.memberId === "string" ? toUuid(payload.memberId) : null,
+              linked_expense_id:
+                typeof payload.linkedExpenseId === "string"
+                  ? toUuid(payload.linkedExpenseId)
+                  : null,
+              linked_contribution_id:
+                typeof payload.linkedContributionId === "string"
+                  ? toUuid(payload.linkedContributionId)
+                  : null,
+              note: typeof payload.note === "string" ? payload.note : null,
+              authorized_by: authoritativeUserId,
+              occurred_at:
+                typeof payload.occurredAt === "string"
+                  ? payload.occurredAt
+                  : new Date().toISOString(),
+            },
+            { onConflict: "id" }
+          );
+        }
+      }
+
+      // 6. SETTLEMENT
+      else if (op.entityType === "settlement" && op.operation === "create" && dbTripId) {
+        const sId = toUuid(String(payload.id || op.entityId));
+        if (
+          typeof payload.fromMemberId === "string" &&
+          typeof payload.toMemberId === "string" &&
+          typeof payload.amountPaise === "number" &&
+          payload.amountPaise > 0
+        ) {
+          await admin.from("settlements").upsert(
+            {
+              id: sId,
+              trip_id: dbTripId,
+              from_member_id: toUuid(payload.fromMemberId),
+              to_member_id: toUuid(payload.toMemberId),
+              amount_paise: Math.round(payload.amountPaise),
+              status: payload.status === "pending" ? "pending" : "completed",
+              payment_method:
+                typeof payload.paymentMethod === "string" ? payload.paymentMethod : "upi",
+              note: typeof payload.note === "string" ? payload.note : null,
+              idempotency_key: op.idempotencyKey,
+              settled_at:
+                typeof payload.settledAt === "string"
+                  ? payload.settledAt
+                  : new Date().toISOString(),
+              created_by: authoritativeUserId,
+            },
+            { onConflict: "id" }
+          );
+        }
+      }
+
+      // Audit log insert (unique idempotency_key prevents duplicates)
       const { error: logError } = await admin.from("sync_operations").upsert(
         {
           idempotency_key: op.idempotencyKey,
@@ -196,7 +443,7 @@ export async function POST(request: Request) {
     } catch (err) {
       failed.push({
         id: op.id,
-        error: err instanceof Error ? err.message : "Sync operation failed",
+        error: formatSupabaseError(err, serviceRoleKey, supabaseUrl),
       });
     }
   }

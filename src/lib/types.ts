@@ -160,6 +160,7 @@ export interface ExpensePayer {
   expenseId: string;
   memberId: string;
   amountPaise: number;
+  paymentMethod?: PaymentMethod;
 }
 
 export interface ExpenseShare {
@@ -179,6 +180,7 @@ export interface Expense {
   category: ExpenseCategory;
   amountPaise: number;
   paymentSource: PaymentSource;
+  paymentMethod?: PaymentMethod;
   splitMethod: SplitMethod;
   paidByMemberId?: string; // Set when personal or shared_wallet handler
   payers: ExpensePayer[];

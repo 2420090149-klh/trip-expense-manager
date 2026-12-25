@@ -9,6 +9,7 @@ import { formatMoney, toPaise } from "@/lib/finance/money";
 import { CATEGORY_META, SPLIT_METHOD_LABELS, generateId } from "@/lib/utils";
 import type {
   ExpenseCategory,
+  PaymentMethod,
   PaymentSource,
   SplitMethod,
   Trip,
@@ -31,6 +32,13 @@ interface AddExpenseModalProps {
 }
 
 const ALL_CATEGORIES = Object.keys(CATEGORY_META) as ExpenseCategory[];
+const EXPENSE_PAYMENT_METHODS: { id: PaymentMethod; label: string }[] = [
+  { id: "upi", label: "UPI" },
+  { id: "cash", label: "Cash" },
+  { id: "card", label: "Card" },
+  { id: "bank_transfer", label: "Bank" },
+  { id: "other", label: "Other" },
+];
 const SPLIT_METHODS: SplitMethod[] = [
   "equal",
   "unequal",
@@ -56,6 +64,7 @@ export function AddExpenseModal({
   const [category, setCategory] = useState<ExpenseCategory>("food");
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [paymentSource, setPaymentSource] = useState<PaymentSource>("shared_wallet");
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("upi");
   const [paidByMemberId, setPaidByMemberId] = useState("");
   const [splitMethod, setSplitMethod] = useState<SplitMethod>("equal");
   const [participantIds, setParticipantIds] = useState<string[]>([]);
@@ -64,6 +73,7 @@ export function AddExpenseModal({
   const [pctInputs, setPctInputs] = useState<Record<string, string>>({});
   const [shareInputs, setShareInputs] = useState<Record<string, string>>({});
   const [payerInputs, setPayerInputs] = useState<Record<string, string>>({});
+  const [payerMethods, setPayerMethods] = useState<Record<string, PaymentMethod>>({});
   const [notes, setNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -84,17 +94,21 @@ export function AddExpenseModal({
       const initialShares: Record<string, string> = {};
       const initialUnequal: Record<string, string> = {};
       const initialPayers: Record<string, string> = {};
+      const initialPayerMethods: Record<string, PaymentMethod> = {};
       for (const id of allIds) {
         initialPct[id] = equalPct;
         initialShares[id] = "1";
         initialUnequal[id] = "";
         initialPayers[id] = "";
+        initialPayerMethods[id] = "cash";
       }
       setPctInputs(initialPct);
       setShareInputs(initialShares);
       setUnequalInputs(initialUnequal);
       setPayerInputs(initialPayers);
+      setPayerMethods(initialPayerMethods);
       setPaymentSource("shared_wallet");
+      setPaymentMethod("upi");
       setSplitMethod("equal");
     });
   }, [open, members, prefill]);
@@ -154,6 +168,9 @@ export function AddExpenseModal({
     if (!canSubmit) return;
     setSubmitting(true);
     try {
+      const methodLabel = (m: PaymentMethod) =>
+        EXPENSE_PAYMENT_METHODS.find((x) => x.id === m)?.label || m.toUpperCase();
+
       const payers =
         paymentSource === "shared_wallet"
           ? []
@@ -164,6 +181,7 @@ export function AddExpenseModal({
                 expenseId: "",
                 memberId: m.id,
                 amountPaise: toPaise(payerInputs[m.id] || "0"),
+                paymentMethod: payerMethods[m.id] || paymentMethod,
               }))
               .filter((p) => p.amountPaise > 0)
           : [
@@ -172,8 +190,22 @@ export function AddExpenseModal({
                 expenseId: "",
                 memberId: paidByMemberId,
                 amountPaise: totalPaise,
+                paymentMethod,
               },
             ];
+
+      const paymentSummaryNote =
+        paymentSource === "personal"
+          ? `[Paid via ${methodLabel(paymentMethod)}]`
+          : paymentSource === "multiple_payers"
+          ? `[Paid: ${payers
+              .map((p) => {
+                const name = members.find((m) => m.id === p.memberId)?.name || "Member";
+                return `${name} ${formatMoney(p.amountPaise, trip.currency)} (${methodLabel(p.paymentMethod || paymentMethod)})`;
+              })
+              .join(", ")}]`
+          : "";
+      const combinedNotes = [notes.trim(), paymentSummaryNote].filter(Boolean).join(" ").trim();
 
       await addExpense({
         tripId: trip.id,
@@ -181,6 +213,7 @@ export function AddExpenseModal({
         category,
         amountPaise: totalPaise,
         paymentSource,
+        paymentMethod: paymentSource === "shared_wallet" ? undefined : paymentMethod,
         splitMethod,
         paidByMemberId: paymentSource === "multiple_payers" ? undefined : paidByMemberId,
         payers,
@@ -193,7 +226,7 @@ export function AddExpenseModal({
           shares: a.shares,
         })),
         receiptId: prefill?.receiptId,
-        notes: notes.trim() || undefined,
+        notes: combinedNotes || undefined,
         occurredAt: new Date(`${date}T12:00:00`).toISOString(),
       });
       onClose();
@@ -342,39 +375,94 @@ export function AddExpenseModal({
 
         {/* Paid By / Multi-payer Amounts */}
         {paymentSource === "personal" && (
-          <div>
-            <label className="mb-1.5 block text-xs font-semibold" style={{ color: "var(--text-secondary)" }}>
-              Who Paid Personally?
-            </label>
-            <select
-              value={paidByMemberId}
-              onChange={(e) => setPaidByMemberId(e.target.value)}
-              className="w-full rounded-xl px-3.5 py-2.5 text-sm outline-none min-h-[44px]"
-              style={{ background: "var(--surface-muted)", border: "1px solid var(--border)", color: "var(--text)" }}
+          <div className="space-y-3 rounded-2xl p-3.5" style={{ background: "var(--surface-muted)", border: "1px solid var(--border)" }}>
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold" style={{ color: "var(--text-secondary)" }}>
+                Who Paid Personally?
+              </label>
+              <select
+                value={paidByMemberId}
+                onChange={(e) => setPaidByMemberId(e.target.value)}
+                className="w-full rounded-xl px-3.5 py-2.5 text-sm outline-none min-h-[44px]"
+                style={{ background: "var(--surface-solid)", border: "1px solid var(--border)", color: "var(--text)" }}
+              >
+                {members.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name} {m.isWalletManager ? "(Wallet Manager)" : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold" style={{ color: "var(--text-secondary)" }}>
+                Payment Method (Cash / UPI / Card)
+              </label>
+              <div className="flex flex-wrap gap-1.5">
+                {EXPENSE_PAYMENT_METHODS.map(({ id, label }) => {
+                  const active = paymentMethod === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setPaymentMethod(id)}
+                      className="rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all min-h-[34px]"
+                      style={{
+                        background: active ? "var(--accent)" : "var(--surface-solid)",
+                        color: active ? "#ffffff" : "var(--text-secondary)",
+                        border: active ? "1px solid transparent" : "1px solid var(--border)",
+                      }}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setPaymentSource("multiple_payers");
+                setSplitMethod("multiple_payers");
+              }}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold hover:underline"
+              style={{ color: "var(--accent)" }}
             >
-              {members.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name} {m.isWalletManager ? "(Wallet Manager)" : ""}
-                </option>
-              ))}
-            </select>
+              <Users className="h-3.5 w-3.5" />
+              Paid by multiple people? (e.g. cash + UPI) →
+            </button>
           </div>
         )}
 
         {paymentSource === "multiple_payers" && (
-          <div className="rounded-2xl p-3.5 space-y-2.5" style={{ background: "var(--surface-muted)", border: "1px solid var(--border)" }}>
-            <div className="flex items-center justify-between text-xs font-semibold">
-              <span style={{ color: "var(--text)" }}>How much did each payer pay?</span>
-              <span style={{ color: payerValidation.valid ? "var(--accent)" : "var(--coral)" }}>
+          <div className="rounded-2xl p-3.5 space-y-3" style={{ background: "var(--surface-muted)", border: "1px solid var(--border)" }}>
+            <div className="flex items-center justify-between gap-2 text-xs font-semibold">
+              <span style={{ color: "var(--text)" }}>How much did each person pay? (Cash / UPI)</span>
+              <span className="tabular-nums shrink-0" style={{ color: payerValidation.valid ? "var(--accent)" : "var(--coral)" }}>
                 {formatMoney(payerValidation.sumPaise, trip.currency)} / {formatMoney(totalPaise, trip.currency)}
               </span>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div className="space-y-2">
               {members.map((m) => (
                 <div key={m.id} className="flex items-center gap-2">
                   <span className="text-xs font-medium flex-1 truncate" style={{ color: "var(--text-secondary)" }}>
                     {m.name}
                   </span>
+                  <select
+                    value={payerMethods[m.id] || "cash"}
+                    onChange={(e) =>
+                      setPayerMethods((prev) => ({
+                        ...prev,
+                        [m.id]: e.target.value as PaymentMethod,
+                      }))
+                    }
+                    aria-label={`Payment method for ${m.name}`}
+                    className="rounded-lg px-2 py-1.5 text-xs font-semibold outline-none min-h-[36px]"
+                    style={{ background: "var(--surface-solid)", border: "1px solid var(--border)", color: "var(--text)" }}
+                  >
+                    {EXPENSE_PAYMENT_METHODS.map(({ id, label }) => (
+                      <option key={id} value={id}>{label}</option>
+                    ))}
+                  </select>
                   <input
                     type="number"
                     min="0"
@@ -382,7 +470,7 @@ export function AddExpenseModal({
                     placeholder="0"
                     value={payerInputs[m.id] || ""}
                     onChange={(e) => setPayerInputs((prev) => ({ ...prev, [m.id]: e.target.value }))}
-                    className="w-28 rounded-lg px-2.5 py-1.5 text-xs font-bold tabular-nums outline-none"
+                    className="w-24 rounded-lg px-2.5 py-1.5 text-xs font-bold tabular-nums outline-none min-h-[36px]"
                     style={{ background: "var(--surface-solid)", border: "1px solid var(--border)", color: "var(--text)" }}
                   />
                 </div>

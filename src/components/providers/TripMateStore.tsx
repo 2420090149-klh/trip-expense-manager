@@ -278,14 +278,45 @@ export function TripMateProvider({ children }: { children: React.ReactNode }) {
         entityId,
         operation,
         payload,
-        status: isOnline && supabaseConfigured ? "synced" : "pending",
+        status: "pending",
         retryCount: 0,
         createdAt: new Date().toISOString(),
-        syncedAt: isOnline && supabaseConfigured ? new Date().toISOString() : undefined,
       };
       const db = getLocalDB();
       await db.syncQueue.put(op);
       setSyncQueue((prev) => [op, ...prev]);
+
+      // Immediately push to Supabase when online and signed in with Firebase
+      if (isOnline && supabaseConfigured && typeof navigator !== "undefined" && navigator.onLine) {
+        try {
+          const auth = getFirebaseAuth();
+          const idToken = await auth?.currentUser?.getIdToken().catch(() => undefined);
+          if (idToken) {
+            fetch("/api/sync/push", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${idToken}`,
+              },
+              body: JSON.stringify({ operations: [op] }),
+            })
+              .then(async (res) => {
+                if (!res.ok) return;
+                const data = (await res.json().catch(() => ({}))) as { syncedIds?: string[]; syncedAt?: string };
+                if (Array.isArray(data.syncedIds) && data.syncedIds.includes(op.id)) {
+                  const syncedAt = data.syncedAt || new Date().toISOString();
+                  await db.syncQueue.update(op.id, { status: "synced", syncedAt });
+                  setSyncQueue((prev) =>
+                    prev.map((item) => (item.id === op.id ? { ...item, status: "synced", syncedAt } : item))
+                  );
+                }
+              })
+              .catch(() => undefined);
+          }
+        } catch {
+          // Remains safely queued as pending for next Sync Now
+        }
+      }
     },
     [isOnline, supabaseConfigured]
   );
@@ -1490,6 +1521,89 @@ export function TripMateProvider({ children }: { children: React.ReactNode }) {
     pushToast("All notifications marked as read", "info");
   }, [pushToast]);
 
+  const pullCloudData = useCallback(
+    async (silent = false): Promise<{ ok: boolean; tripCount: number }> => {
+      if (!isOnline || !supabaseConfigured) return { ok: false, tripCount: 0 };
+      const fbAuth = getFirebaseAuth();
+      const idToken = await fbAuth?.currentUser?.getIdToken().catch(() => undefined);
+      if (!idToken) return { ok: false, tripCount: 0 };
+
+      try {
+        const res = await fetch("/api/sync/pull", {
+          method: "GET",
+          headers: { Authorization: `Bearer ${idToken}` },
+        });
+        if (!res.ok) return { ok: false, tripCount: 0 };
+        const data = (await res.json()) as {
+          ok?: boolean;
+          trips?: Trip[];
+          members?: TripMember[];
+          contributions?: Contribution[];
+          expenses?: Expense[];
+          walletTransactions?: WalletTransaction[];
+          settlements?: Settlement[];
+        };
+        if (!data.ok) return { ok: false, tripCount: 0 };
+
+        const db = getLocalDB();
+        const mergeById = <T extends { id: string }>(local: T[], remote: T[]): T[] => {
+          const map = new Map<string, T>();
+          for (const item of local) map.set(item.id, item);
+          for (const item of remote) map.set(item.id, item);
+          return Array.from(map.values());
+        };
+
+        if (Array.isArray(data.trips) && data.trips.length > 0) {
+          await db.trips.bulkPut(data.trips);
+          setTrips((prev) => mergeById(prev, data.trips!));
+        }
+        if (Array.isArray(data.members) && data.members.length > 0) {
+          await db.members.bulkPut(data.members);
+          setMembers((prev) => mergeById(prev, data.members!));
+        }
+        if (Array.isArray(data.contributions) && data.contributions.length > 0) {
+          await db.contributions.bulkPut(data.contributions);
+          setContributions((prev) => mergeById(prev, data.contributions!));
+        }
+        if (Array.isArray(data.expenses) && data.expenses.length > 0) {
+          await db.expenses.bulkPut(data.expenses);
+          setExpenses((prev) => mergeById(prev, data.expenses!));
+        }
+        if (Array.isArray(data.walletTransactions) && data.walletTransactions.length > 0) {
+          await db.walletTransactions.bulkPut(data.walletTransactions);
+          setWalletTransactions((prev) => mergeById(prev, data.walletTransactions!));
+        }
+        if (Array.isArray(data.settlements) && data.settlements.length > 0) {
+          await db.settlements.bulkPut(data.settlements);
+          setSettlements((prev) => mergeById(prev, data.settlements!));
+        }
+
+        const now = new Date().toISOString();
+        setLastSyncedAt(now);
+        try {
+          localStorage.setItem("tripmate-last-sync", now);
+        } catch {
+          // ignore
+        }
+        return { ok: true, tripCount: data.trips?.length || 0 };
+      } catch {
+        if (!silent) {
+          pushToast("Could not refresh trip data from cloud right now.", "error");
+        }
+        return { ok: false, tripCount: 0 };
+      }
+    },
+    [isOnline, pushToast, supabaseConfigured]
+  );
+
+  // Auto-pull latest shared trip data when signed in & online
+  useEffect(() => {
+    if (!ready || !profile || profile.isDemo || !isOnline || !supabaseConfigured) return;
+    queueMicrotask(() => {
+      pullCloudData(true).catch(() => undefined);
+    });
+  }, [ready, profile, isOnline, supabaseConfigured, pullCloudData]);
+
   const triggerSyncNow = useCallback(async () => {
     if (!isOnline) {
       pushToast("You are offline. Changes remain queued safely in IndexedDB.", "info");
@@ -1515,115 +1629,204 @@ export function TripMateProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      // If queue is empty, also backfill-push any existing non-demo local trips (e.g. created before cloud sync update)
+      // If queue is empty, backfill-push all local non-demo trips & their records
       let isBackfill = false;
       if (pending.length === 0) {
         const localTrips = trips.filter((t) => !t.isDemo && !t.id.startsWith("trip_demo_"));
-        if (localTrips.length === 0) {
-          pushToast("Everything is up to date. Create a trip to sync it to the cloud.", "info");
-          return;
-        }
-        isBackfill = true;
-        pending = localTrips.map((trip) => {
-          const creatorMember =
-            members.find((m) => m.tripId === trip.id && m.isWalletManager) ||
-            members.find((m) => m.tripId === trip.id && m.role === "admin") ||
-            members.find((m) => m.tripId === trip.id);
-          return {
-            id: `backfill_${trip.id}`,
-            idempotencyKey: `trip_backfill_${trip.id}`,
-            userId: profile?.id || DEMO_USER_ID,
-            tripId: trip.id,
-            entityType: "trip" as const,
-            entityId: trip.id,
-            operation: "create" as const,
-            payload: { trip, creatorMember },
-            status: "pending" as const,
-            retryCount: 0,
-            createdAt: new Date().toISOString(),
-          };
-        });
-      }
-
-      const res = await fetch("/api/sync/push", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({ operations: pending }),
-      });
-
-      const data = (await res.json()) as {
-        configured?: boolean;
-        syncedIds?: string[];
-        failed?: { id: string; error: string }[];
-        syncedAt?: string;
-        message?: string;
-        error?: string;
-      };
-
-      if (res.status === 503 || data.configured === false) {
-        pushToast(data.message || "Cloud sync server credentials are not configured yet.", "info");
-        return;
-      }
-
-      if (!res.ok) {
-        throw new Error(data.error || "Cloud synchronization failed.");
-      }
-
-      const syncedSet = new Set(data.syncedIds || []);
-      const failedMap = new Map((data.failed || []).map((f) => [f.id, f.error]));
-      const now = data.syncedAt || new Date().toISOString();
-
-      if (!isBackfill) {
-        for (const op of pending) {
-          if (syncedSet.has(op.id)) {
-            await db.syncQueue.update(op.id, { status: "synced", syncedAt: now, errorMessage: undefined });
-          } else if (failedMap.has(op.id)) {
-            await db.syncQueue.update(op.id, {
-              status: "failed",
-              retryCount: op.retryCount + 1,
-              errorMessage: failedMap.get(op.id),
+        if (localTrips.length > 0) {
+          isBackfill = true;
+          const localTripIds = new Set(localTrips.map((t) => t.id));
+          const ops: SyncOperation[] = [];
+          for (const trip of localTrips) {
+            const creatorMember =
+              members.find((m) => m.tripId === trip.id && m.isWalletManager) ||
+              members.find((m) => m.tripId === trip.id && m.role === "admin") ||
+              members.find((m) => m.tripId === trip.id);
+            ops.push({
+              id: `backfill_trip_${trip.id}`,
+              idempotencyKey: `trip_backfill_${trip.id}`,
+              tripId: trip.id,
+              entityType: "trip",
+              entityId: trip.id,
+              operation: "create",
+              payload: { trip, creatorMember },
+              status: "pending",
+              retryCount: 0,
+              createdAt: new Date().toISOString(),
             });
           }
+          for (const m of members.filter((x) => localTripIds.has(x.tripId))) {
+            ops.push({
+              id: `backfill_mem_${m.id}`,
+              idempotencyKey: `mem_backfill_${m.id}`,
+              tripId: m.tripId,
+              entityType: "member",
+              entityId: m.id,
+              operation: "create",
+              payload: m,
+              status: "pending",
+              retryCount: 0,
+              createdAt: new Date().toISOString(),
+            });
+          }
+          for (const c of contributions.filter((x) => localTripIds.has(x.tripId))) {
+            ops.push({
+              id: `backfill_c_${c.id}`,
+              idempotencyKey: `contrib_backfill_${c.id}`,
+              tripId: c.tripId,
+              entityType: "contribution",
+              entityId: c.id,
+              operation: "create",
+              payload: c,
+              status: "pending",
+              retryCount: 0,
+              createdAt: new Date().toISOString(),
+            });
+          }
+          for (const e of expenses.filter((x) => localTripIds.has(x.tripId))) {
+            ops.push({
+              id: `backfill_e_${e.id}`,
+              idempotencyKey: `exp_backfill_${e.id}`,
+              tripId: e.tripId,
+              entityType: "expense",
+              entityId: e.id,
+              operation: "create",
+              payload: e,
+              status: "pending",
+              retryCount: 0,
+              createdAt: new Date().toISOString(),
+            });
+          }
+          for (const w of walletTransactions.filter((x) => localTripIds.has(x.tripId))) {
+            ops.push({
+              id: `backfill_w_${w.id}`,
+              idempotencyKey: `wtx_backfill_${w.id}`,
+              tripId: w.tripId,
+              entityType: "wallet_tx",
+              entityId: w.id,
+              operation: "create",
+              payload: w,
+              status: "pending",
+              retryCount: 0,
+              createdAt: new Date().toISOString(),
+            });
+          }
+          for (const s of settlements.filter((x) => localTripIds.has(x.tripId))) {
+            ops.push({
+              id: `backfill_s_${s.id}`,
+              idempotencyKey: `settle_backfill_${s.id}`,
+              tripId: s.tripId,
+              entityType: "settlement",
+              entityId: s.id,
+              operation: "create",
+              payload: s,
+              status: "pending",
+              retryCount: 0,
+              createdAt: new Date().toISOString(),
+            });
+          }
+          pending = ops;
+        }
+      }
+
+      let syncedCount = 0;
+      const failedMessages: string[] = [];
+
+      if (pending.length > 0) {
+        const res = await fetch("/api/sync/push", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({ operations: pending }),
+        });
+
+        const data = (await res.json()) as {
+          configured?: boolean;
+          syncedIds?: string[];
+          failed?: { id: string; error: string }[];
+          syncedAt?: string;
+          message?: string;
+          error?: string;
+        };
+
+        if (res.status === 503 || data.configured === false) {
+          pushToast(data.message || "Cloud sync server credentials are not configured yet.", "info");
+          return;
         }
 
-        setSyncQueue((prev) =>
-          prev.map((op) => {
-            if (syncedSet.has(op.id)) return { ...op, status: "synced", syncedAt: now, errorMessage: undefined };
-            if (failedMap.has(op.id)) {
-              return {
-                ...op,
+        if (!res.ok) {
+          throw new Error(data.error || "Cloud synchronization failed.");
+        }
+
+        const syncedSet = new Set(data.syncedIds || []);
+        const failedMap = new Map((data.failed || []).map((f) => [f.id, f.error]));
+        syncedCount = syncedSet.size;
+        for (const msg of failedMap.values()) failedMessages.push(msg);
+        const now = data.syncedAt || new Date().toISOString();
+
+        if (!isBackfill) {
+          for (const op of pending) {
+            if (syncedSet.has(op.id)) {
+              await db.syncQueue.update(op.id, { status: "synced", syncedAt: now, errorMessage: undefined });
+            } else if (failedMap.has(op.id)) {
+              await db.syncQueue.update(op.id, {
                 status: "failed",
                 retryCount: op.retryCount + 1,
                 errorMessage: failedMap.get(op.id),
-              };
+              });
             }
-            return op;
-          })
+          }
+
+          setSyncQueue((prev) =>
+            prev.map((op) => {
+              if (syncedSet.has(op.id)) return { ...op, status: "synced", syncedAt: now, errorMessage: undefined };
+              if (failedMap.has(op.id)) {
+                return {
+                  ...op,
+                  status: "failed",
+                  retryCount: op.retryCount + 1,
+                  errorMessage: failedMap.get(op.id),
+                };
+              }
+              return op;
+            })
+          );
+        }
+      }
+
+      // Always pull latest shared trip data from Supabase after pushing
+      const pulled = await pullCloudData(true);
+
+      if (failedMessages.length > 0) {
+        pushToast(`Sync failed (${failedMessages.length}): ${failedMessages[0]}`, "error");
+      } else if (syncedCount > 0 || pulled.ok) {
+        pushToast(
+          `Synced with cloud${pulled.tripCount > 0 ? ` (${pulled.tripCount} trip(s) live)` : ""}!`,
+          "success"
         );
-      }
-
-      if (syncedSet.size > 0) {
-        setLastSyncedAt(now);
-        localStorage.setItem("tripmate-last-sync", now);
-      }
-
-      if (failedMap.size > 0) {
-        const firstErr = Array.from(failedMap.values())[0];
-        pushToast(`Sync failed (${failedMap.size}): ${firstErr}`, "error");
-      } else if (isBackfill) {
-        pushToast(`Synced ${syncedSet.size} trip(s) to cloud — ready to join from any phone!`, "success");
       } else {
-        pushToast(`Synced ${syncedSet.size} operation(s) to cloud.`, "success");
+        pushToast("Everything is up to date.", "info");
       }
     } catch (err) {
       pushToast(err instanceof Error ? err.message : "Sync failed. Changes preserved locally.", "error");
     } finally {
       setIsSyncing(false);
     }
-  }, [isOnline, members, profile, pushToast, supabaseConfigured, syncQueue, trips]);
+  }, [
+    contributions,
+    expenses,
+    isOnline,
+    members,
+    pullCloudData,
+    pushToast,
+    settlements,
+    supabaseConfigured,
+    syncQueue,
+    trips,
+    walletTransactions,
+  ]);
 
   const pendingSyncCount = syncQueue.filter((q) => q.status === "pending").length;
 
