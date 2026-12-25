@@ -1,9 +1,5 @@
-const CACHE_NAME = "tripmate-shell-v1";
+const CACHE_NAME = "tripmate-shell-v2";
 const STATIC_ASSETS = [
-  "/",
-  "/auth",
-  "/trips",
-  "/manifest.json",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
   "/images/goa.jpg",
@@ -39,16 +35,18 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
 
-  // Skip cross-origin API calls (e.g. Supabase) so offline errors fail fast to IndexedDB queue
+  // Skip cross-origin API calls (e.g. Supabase, Firebase) so offline errors fail fast
   if (url.origin !== self.location.origin) return;
 
-  // Network-first for HTML navigations with cache fallback
-  if (request.mode === "navigate") {
+  // Always network-first for HTML navigations and manifest.json so PWA updates land immediately
+  if (request.mode === "navigate" || url.pathname === "/manifest.json") {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          const clone = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+          if (response && response.status === 200) {
+            const clone = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+          }
           return response;
         })
         .catch(() => caches.match(request).then((res) => res || caches.match("/trips") || caches.match("/")))
@@ -56,7 +54,23 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Cache-first with background refresh for static assets
+  // Network-first for Next.js hashed assets so fresh deploys never serve stale CSS/JS
+  if (url.pathname.startsWith("/_next/")) {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (response && response.status === 200) {
+            const clone = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+          }
+          return response;
+        })
+        .catch(() => caches.match(request))
+    );
+    return;
+  }
+
+  // Cache-first with background refresh for images & icons
   event.respondWith(
     caches.match(request).then((cached) => {
       const networkFetch = fetch(request)

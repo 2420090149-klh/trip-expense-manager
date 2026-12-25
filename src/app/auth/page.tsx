@@ -284,40 +284,99 @@ function AuthContent() {
         </div>
       </div>
 
-      {/* Right Authentication Form Panel */}
-      <div className="relative flex flex-1 flex-col justify-between p-5 sm:p-8 lg:p-12">
-        <div className="flex items-center justify-between">
-          <div className="lg:hidden">
+      {/* Mobile Cinematic Hero Header (fills the top instead of blank white space) */}
+      <div className="relative lg:hidden h-[290px] w-full shrink-0 overflow-hidden">
+        <img
+          src="/images/auth-hero.jpg"
+          alt="Coastal highway winding along emerald cliffs"
+          className="absolute inset-0 h-full w-full object-cover scale-105"
+        />
+        <div
+          className="absolute inset-0"
+          style={{
+            background:
+              "linear-gradient(180deg, rgba(5,14,22,0.55) 0%, rgba(5,14,22,0.28) 45%, rgba(5,14,22,0.88) 100%)",
+          }}
+        />
+        {/* Floating Mobile Top Bar */}
+        <div className="relative z-10 flex items-center justify-between px-4 pt-safe pt-3">
+          <div className="inline-flex items-center rounded-2xl bg-black/30 px-3 py-1.5 backdrop-blur-xl border border-white/20 shadow-lg">
             <BrandMark size="sm" />
           </div>
-          <div className="ml-auto flex items-center gap-2">
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => setShowSetupGuide(true)}
-              className="glass-panel inline-flex h-10 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition-all hover:opacity-90"
-              style={{ color: "var(--text-secondary)" }}
+              className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-black/30 text-white backdrop-blur-xl border border-white/20 transition-transform active:scale-95"
+              aria-label="OAuth Setup Guide"
+              title="OAuth Setup"
             >
-              <Info className="h-3.5 w-3.5 text-emerald-500" />
-              <span className="hidden sm:inline">OAuth Setup</span>
+              <Info className="h-4 w-4 text-emerald-300" />
             </button>
             <ThemeToggle compact />
           </div>
         </div>
 
+        {/* Hero Headline & Floating Glass Pills */}
+        <div className="absolute inset-x-0 bottom-12 z-10 px-5 text-white space-y-2.5">
+          <motion.h1
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ type: "spring", stiffness: 260, damping: 24 }}
+            className="font-display text-3xl font-bold leading-[1.12] tracking-tight"
+          >
+            Travel Together.
+            <br />
+            <span className="text-emerald-300">Settle Easier.</span>
+          </motion.h1>
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            {[
+              { icon: Wallet, label: "Shared Wallet" },
+              { icon: Receipt, label: "OCR Scanner" },
+              { icon: WifiOff, label: "Offline Ready" },
+            ].map(({ icon: Icon, label }) => (
+              <span
+                key={label}
+                className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-xl border border-white/20"
+              >
+                <Icon className="h-3 w-3 text-emerald-300" />
+                {label}
+              </span>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Right Authentication Form Panel (Apple Liquid Glass Card) */}
+      <div className="relative flex flex-1 flex-col justify-between px-4 pb-6 lg:p-10 xl:p-12 -mt-8 lg:mt-0 z-20">
+        {/* Desktop Top Bar */}
+        <div className="hidden lg:flex items-center justify-end gap-2">
+          <button
+            type="button"
+            onClick={() => setShowSetupGuide(true)}
+            className="glass-panel inline-flex h-10 items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold transition-all hover:opacity-90"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            <Info className="h-3.5 w-3.5 text-emerald-500" />
+            <span>OAuth Setup</span>
+          </button>
+          <ThemeToggle compact />
+        </div>
+
         <motion.div
-          initial={{ opacity: 0, y: 16 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-          className="mx-auto my-8 w-full max-w-[440px]"
+          initial={{ opacity: 0, y: 24, scale: 0.98 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{ type: "spring", stiffness: 280, damping: 28 }}
+          className="glass-apple mx-auto w-full max-w-[440px] rounded-[28px] p-6 sm:p-8 lg:my-6"
         >
-          <div className="mb-6">
+          <div className="mb-5">
             <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight" style={{ color: "var(--text)" }}>
               {mode === "login" && "Welcome back"}
               {mode === "signup" && "Create your account"}
               {mode === "magic" && "Magic link sign-in"}
               {mode === "forgot" && "Reset your password"}
             </h2>
-            <p className="mt-1.5 text-sm" style={{ color: "var(--text-muted)" }}>
+            <p className="mt-1.5 text-sm leading-relaxed" style={{ color: "var(--text-muted)" }}>
               {mode === "login" && "Sign in to access your trips, shared wallets, and settlements."}
               {mode === "signup" && "Start managing group travel finances with clarity."}
               {mode === "magic" && "Receive a secure one-click sign-in link in your email."}
@@ -372,7 +431,7 @@ function AuthContent() {
             type="button"
             onClick={handleGoogleLogin}
             disabled={loading}
-            className="glass-elevated flex w-full items-center justify-center gap-3 rounded-2xl px-4 py-3.5 text-sm font-semibold transition-all hover:scale-[1.01] active:scale-[0.99] min-h-[48px]"
+            className="glass-elevated flex w-full items-center justify-center gap-3 rounded-2xl px-4 py-3.5 text-sm font-semibold transition-all hover:scale-[1.01] active:scale-[0.98] min-h-[50px]"
             style={{ color: "var(--text)" }}
           >
             <GoogleIcon />
@@ -509,8 +568,7 @@ function AuthContent() {
             <button
               type="submit"
               disabled={loading}
-              className="flex w-full items-center justify-center gap-2 rounded-xl py-3.5 text-sm font-bold text-white transition-all hover:opacity-95 active:scale-[0.99] min-h-[48px] shadow-md"
-              style={{ background: "linear-gradient(135deg, #059669 0%, #0e7490 100%)" }}
+              className="btn-premium flex w-full items-center justify-center gap-2 rounded-2xl py-3.5 text-sm font-bold text-white min-h-[50px]"
             >
               <span>
                 {mode === "login" && "Sign In"}
